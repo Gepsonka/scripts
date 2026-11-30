@@ -94,7 +94,9 @@ RUN --mount=type=secret,id=apps_json,target=/opt/frappe/apps.json,uid=1000,gid=1
   --verbose \
   /home/frappe/frappe-bench && \
   cd /home/frappe/frappe-bench && \
-  echo "{}" > sites/common_site_config.json && \
+  # Frappe >= v16.5x studio frontend imports socketio_port from this file at build time
+  # (vite fails with MISSING_EXPORT on "{}"). 9000 = the bench's socketio port in prod.
+  echo '{"socketio_port": 9000}' > sites/common_site_config.json && \
   find apps -mindepth 1 -path "*/.git" | xargs rm -fr
 
 # Install the scripts app from the build context. apps.json only lists
