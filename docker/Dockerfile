@@ -249,6 +249,12 @@ RUN apt-get update && \
   DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
   rm -rf /var/lib/apt/lists/*
 
+# frappe/base >= v16.6x is Debian 13, whose MariaDB 11.8 client tools (mariadb, mariadb-dump)
+# insist on TLS, but the in-cluster MariaDB 10.11 offers none: `bench backup`, `bench mariadb`
+# and restores would fail with "SSL is required, but the server does not support it".
+# Traffic stays inside the cluster network. (The app's PyMySQL connection is unaffected.)
+RUN printf '[client]\nskip-ssl\n' > /etc/mysql/mariadb.conf.d/99-frappe-client-no-ssl.cnf
+
 USER frappe
 
 # Copy the fully prepared bench (apps, env, built assets) from stage 1
