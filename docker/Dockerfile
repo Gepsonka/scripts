@@ -25,7 +25,7 @@
 # Bump both together, in one reviewed commit.
 #
 
-ARG FRAPPE_BRANCH=v16.34.0
+ARG FRAPPE_BRANCH=v16.61.0
 ARG FRAPPE_IMAGE_PREFIX=frappe
 
 # -----------------------------------------------------------------------------
@@ -33,7 +33,7 @@ ARG FRAPPE_IMAGE_PREFIX=frappe
 # -----------------------------------------------------------------------------
 FROM ${FRAPPE_IMAGE_PREFIX}/build:${FRAPPE_BRANCH} AS bench-init
 
-ARG FRAPPE_BRANCH=v16.34.0
+ARG FRAPPE_BRANCH=v16.61.0
 ARG FRAPPE_PATH=https://github.com/frappe/frappe
 ARG CACHE_BUST=""
 
@@ -149,6 +149,10 @@ RUN cd /home/frappe/frappe-bench && \
   # Install app-specific requirements (apps may have requirements.txt with
   # extra Python deps not in their setup.py).
   bench setup requirements --python && \
+  # certifi is only a transitive dependency (no upper pin): take the newest CA bundle
+  # (older ones still trust revoked/compromised roots, e.g. GHSA-6q48-6c7w-9gw2).
+  (env/bin/python -m pip install --no-cache-dir --upgrade certifi || \
+    uv pip install --python env/bin/python --upgrade certifi) && \
   # Install Node deps for all apps and run a single production build.
   # `bench setup requirements --node` runs `yarn install` (or `yarn`).
   bench setup requirements --node && \
@@ -230,11 +234,18 @@ USER frappe
 # -----------------------------------------------------------------------------
 # Stage 2: runtime image (no build tools)
 # -----------------------------------------------------------------------------
-ARG FRAPPE_BRANCH=v16.34.0
+ARG FRAPPE_BRANCH=v16.61.0
 FROM ${FRAPPE_IMAGE_PREFIX}/base:${FRAPPE_BRANCH} AS runtime
 
 ENV FRAPPE_BRANCH=${FRAPPE_BRANCH}
 ENV NEXT_TELEMETRY_DISABLED=1
+
+# Pull in Debian security updates (nginx, perl, chromium-headless-shell, brotli, ...): the
+# frappe/base image is only rebuilt per Frappe release, so its OS packages can lag behind.
+USER root
+RUN apt-get update && \
+  DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
+  rm -rf /var/lib/apt/lists/*
 
 USER frappe
 
