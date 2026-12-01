@@ -18,8 +18,8 @@ name: Build and Push Docker Image
 #   - merged PRs (also fire push events on the branch)
 #   - manual workflow_dispatch with optional version overrides
 #
-# Frappe pinned to v16.34.0, ERPNext pinned to v16.35.0 (the versions of
-# build-88, live in prod). Both are exact release tags, so rebuilding the
+# Frappe and ERPNext pinned to v16.61.0 (security update 2026-11-30; before
+# that Frappe v16.34.0 / ERPNext v16.35.0 = build-88). Both are exact release tags, so rebuilding the
 # same commit gives the same Frappe/ERPNext; upgrading them is a deliberate
 # commit here (keep docker/Dockerfile and docker/apps.json.template in sync).
 # NOTE: keep Frappe >= the version that ships SMS Settings.allowed_roles
@@ -39,15 +39,15 @@ on:
       erpnext_branch:
         description: "ERPNext branch/tag to include"
         required: false
-        default: "v16.35.0"
+        default: "v16.61.0"
       frappe_branch:
         description: "Frappe branch/tag (Docker image tag)"
         required: false
-        default: "v16.34.0"
+        default: "v16.61.0"
 
 env:
-  ERPNEXT_BRANCH: ${{ github.event.inputs.erpnext_branch || 'v16.35.0' }}
-  FRAPPE_BRANCH: ${{ github.event.inputs.frappe_branch || 'v16.34.0' }}
+  ERPNEXT_BRANCH: ${{ github.event.inputs.erpnext_branch || 'v16.61.0' }}
+  FRAPPE_BRANCH: ${{ github.event.inputs.frappe_branch || 'v16.61.0' }}
   IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/erpnext-scripts
   OPERATOR_IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/erpnext-scripts-operator
 

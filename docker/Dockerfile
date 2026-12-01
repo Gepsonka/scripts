@@ -25,7 +25,7 @@
 # Bump both together, in one reviewed commit.
 #
 
-ARG FRAPPE_BRANCH=v16.34.0
+ARG FRAPPE_BRANCH=v16.61.0
 ARG FRAPPE_IMAGE_PREFIX=frappe
 
 # -----------------------------------------------------------------------------
@@ -33,7 +33,7 @@ ARG FRAPPE_IMAGE_PREFIX=frappe
 # -----------------------------------------------------------------------------
 FROM ${FRAPPE_IMAGE_PREFIX}/build:${FRAPPE_BRANCH} AS bench-init
 
-ARG FRAPPE_BRANCH=v16.34.0
+ARG FRAPPE_BRANCH=v16.61.0
 ARG FRAPPE_PATH=https://github.com/frappe/frappe
 ARG CACHE_BUST=""
 
@@ -94,7 +94,9 @@ RUN --mount=type=secret,id=apps_json,target=/opt/frappe/apps.json,uid=1000,gid=1
   --verbose \
   /home/frappe/frappe-bench && \
   cd /home/frappe/frappe-bench && \
-  echo "{}" > sites/common_site_config.json && \
+  # Frappe >= v16.5x studio frontend imports socketio_port from this file at build time
+  # (vite fails with MISSING_EXPORT on "{}"). 9000 = the bench's socketio port in prod.
+  echo '{"socketio_port": 9000}' > sites/common_site_config.json && \
   find apps -mindepth 1 -path "*/.git" | xargs rm -fr
 
 # Install the scripts app from the build context. apps.json only lists
@@ -149,6 +151,10 @@ RUN cd /home/frappe/frappe-bench && \
   # Install app-specific requirements (apps may have requirements.txt with
   # extra Python deps not in their setup.py).
   bench setup requirements --python && \
+  # certifi is only a transitive dependency (no upper pin): take the newest CA bundle
+  # (older ones still trust revoked/compromised roots, e.g. GHSA-6q48-6c7w-9gw2).
+  (env/bin/python -m pip install --no-cache-dir --upgrade certifi || \
+    uv pip install --python env/bin/python --upgrade certifi) && \
   # Install Node deps for all apps and run a single production build.
   # `bench setup requirements --node` runs `yarn install` (or `yarn`).
   bench setup requirements --node && \
@@ -230,11 +236,24 @@ USER frappe
 # -----------------------------------------------------------------------------
 # Stage 2: runtime image (no build tools)
 # -----------------------------------------------------------------------------
-ARG FRAPPE_BRANCH=v16.34.0
+ARG FRAPPE_BRANCH=v16.61.0
 FROM ${FRAPPE_IMAGE_PREFIX}/base:${FRAPPE_BRANCH} AS runtime
 
 ENV FRAPPE_BRANCH=${FRAPPE_BRANCH}
 ENV NEXT_TELEMETRY_DISABLED=1
+
+# Pull in Debian security updates (nginx, perl, chromium-headless-shell, brotli, ...): the
+# frappe/base image is only rebuilt per Frappe release, so its OS packages can lag behind.
+USER root
+RUN apt-get update && \
+  DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
+  rm -rf /var/lib/apt/lists/*
+
+# frappe/base >= v16.6x is Debian 13, whose MariaDB 11.8 client tools (mariadb, mariadb-dump)
+# insist on TLS, but the in-cluster MariaDB 10.11 offers none: `bench backup`, `bench mariadb`
+# and restores would fail with "SSL is required, but the server does not support it".
+# Traffic stays inside the cluster network. (The app's PyMySQL connection is unaffected.)
+RUN printf '[client]\nskip-ssl\n' > /etc/mysql/mariadb.conf.d/99-frappe-client-no-ssl.cnf
 
 USER frappe
 
