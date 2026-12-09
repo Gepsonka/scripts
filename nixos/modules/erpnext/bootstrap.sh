@@ -5,7 +5,7 @@ apply() { kubectl apply --server-side --force-conflicts -f "$@"; }
 
 # mk_secret <namespace> <name> key=file:/path | key=lit:value ...
 # Builds the Secret with jq so values never appear in process arguments, and trailing newlines
-# from the agenix files are stripped (a stray "\n" in a password would break logins).
+# from the sops files are stripped (a stray "\n" in a password would break logins).
 mk_secret() {
   local ns="$1" name="$2"
   shift 2
@@ -42,7 +42,7 @@ kubectl wait --for=condition=Ready node --all --timeout=600s
 echo "==> namespaces"
 apply "$NAMESPACES_MANIFEST"
 
-echo "==> secrets (from agenix)"
+echo "==> secrets (from sops)"
 mk_secret "$NS_DB" erpnext-credentials \
   "mysql-root-password=file:$F_MYSQL_ROOT_PASSWORD" \
   "site-db-password=file:$F_SITE_DB_PASSWORD"
@@ -67,18 +67,14 @@ kubectl -n frappe-operator-system rollout status deploy/frappe-operator-controll
 echo "==> mariadb"
 apply "$MARIADB_MANIFEST"
 
-echo "==> bench, site, backups"
-# The tag in settings.nix is the first install only. Afterwards erpnext-image-update moves the bench to
-# newer builds: keep the image it runs now (bench and the R2 push job) instead of resetting it.
-current=$(kubectl -n "$NS_SITE" get frappebench "$BENCH" -o jsonpath='{.spec.imageConfig.tag}' 2>/dev/null || true)
-if [ -n "$current" ]; then
-  echo "    keeping the running image $IMAGE_REPO:$current"
-  jq --arg tag "$current" --arg repo "$IMAGE_REPO" '
-    (.items[] | select(.kind == "FrappeBench") | .spec.imageConfig.tag) = $tag
-    | (.items[] | select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[].image)
-      |= if startswith($repo + ":") then $repo + ":" + $tag else . end' "$FRAPPE_MANIFEST" | apply -
-else
-  apply "$FRAPPE_MANIFEST"
-fi
+echo "==> bench and backups ($IMAGE_REF)"
+apply "$BENCH_MANIFEST"
+# The operator re-inits the bench (asset sync) and rolls its pods when the image changes. The site
+# upgrade (migrate + cache clear) must run on the NEW image, so the site waits for it.
+kubectl -n "$NS_SITE" wait --for=jsonpath='{.status.initializedImage}'="$IMAGE_REF" \
+  "frappebench/$BENCH" --timeout=900s
 
-echo "==> done. Site init runs inside the cluster, follow it with: kubectl -n $NS_SITE get pods,frappesite"
+echo "==> site"
+apply "$SITE_MANIFEST"
+
+echo "==> done. Site init runs inside the cluster, follow it with: kubectl -n $NS_SITE get pods,frappesite,jobs"

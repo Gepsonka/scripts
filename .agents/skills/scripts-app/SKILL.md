@@ -20,7 +20,8 @@ Naming is mixed Hungarian/English — doctype names and many msgprint/log string
 - `scripts/scripts/` — module content: `fabric_length_propagation_pr.py` (PR on_submit copies `custom_width_cm` to Batches), `guest_material_reservation.py`, `work_order_scripts/` (BOM selection, fabric swap, template-item submit block), `utils/merettabla_utils.py`, `custom/` (Customize-Form exports), `report/barcode_labels/`, `doctype/`.
 - `scripts/migrate/` — heal patches (see traps).
 - `docker/` — production `Dockerfile` (+`entrypoint.sh`/`start.sh`), `Dockerfile.operator` (frappe-operator variant), `operator/` (vendored operator entrypoints), `compile-translations.py`, `apps.json.template`.
-- `k8s/` — `qz-secret*.yaml` (QZ Tray signing key/cert), `operator-demo/` (k3s/frappe-operator demo deployment).
+- `k8s/` — `qz-secret*.yaml` (QZ Tray signing key/cert).
+- `nixos/` — the production server (NixOS + k3s + frappe-operator), fully declared and deployed by GitOps. See `nixos/README.md`.
 
 ## Whitelisted API (`scripts/api.py`)
 
@@ -36,9 +37,9 @@ Naming is mixed Hungarian/English — doctype names and many msgprint/log string
 
 ## Deployment
 
-- CI (`.github/workflows/`): `docker-build.yml` builds `DOCKERHUB_USERNAME/erpnext-scripts` from `docker/Dockerfile` (frappe `v16.34.0`, erpnext `v16.35.0`, both pinned tags, scripts shipped via build context, not apps.json); `deploy.yml` then SSHes to a bastion, `kubectl set image deployment/frappe-bench`, runs `bench migrate` and `bench clear-cache` in the pods; `ci.yml` runs a soft (continue-on-error) bench install test.
+- CI (`.github/workflows/`): `docker-build.yml` builds `DOCKERHUB_USERNAME/erpnext-scripts` from `docker/Dockerfile` (Frappe/ERPNext pinned release tags, scripts shipped via build context, not apps.json) plus the operator variant `erpnext-scripts-operator`, tagged `build-NNN`; on master its `deploy` job then commits that tag to `nixos/image.json` and pushes a `release-YYYYMMDD-HHMMSS` git tag. `nixos.yml` builds the server config on PRs and commits + tags a weekly nixpkgs bump. `release.yml` (manual) tags master for any other change. `ci.yml` runs a soft (continue-on-error) bench install test.
 - **Cache-busting contract**: `app_include_js` has deliberately NO `?v=` buster. The Dockerfile `touch`es everything under `scripts/public/` at build time so nginx serves fresh `Last-Modified`; browsers revalidate automatically. Do not add a hardcoded version query — and do not remove the `touch` step.
-- `k8s/operator-demo/` — operator-based k3s demo (vyogotech frappe-operator). Image variant: `docker/Dockerfile.operator` layers on the production image (assets at `/home/frappe/assets_cache`, operator entrypoint, nginx template). Upgrade flow: bump `spec.imageConfig.tag` on the FrappeBench → operator re-runs the bench init job (asset re-sync to PVC) and rolls all components; then bump the site's `frappe.io/site-version` annotation to the same tag → site init job re-runs (`bench migrate` + cache clear). The annotation bump is REQUIRED — a bench image change alone does not re-run site init. See `k8s/operator-demo/README.md`.
+- Production deploys are GitOps on release tags: the server (`erpnext-gitops` timer, every 5 min) deploys the newest `release-*` tag whose commit is on master; untagged commits never deploy. `nixos/image.json` is the ERPNext image; Nix renders the FrappeBench tag AND the FrappeSite `frappe.io/site-version` annotation from it, and the bootstrap applies the site only after the bench runs the new image, so `bench migrate` + cache clear always follow an image change. Never `kubectl patch` the bench or site by hand: a bench on a new image without the site annotation serves stale asset hashes (all CSS 404s, the 2026-12-09 outage), and the next deploy reverts manual changes anyway. To roll forward/back, edit `nixos/image.json`, commit, and run the Release workflow. Secrets: `nixos/secrets/secrets.yaml` (sops). Image variant: `docker/Dockerfile.operator` layers on the production image (assets at `/home/frappe/assets_cache`, operator entrypoint, nginx template).
 - QZ Tray secrets mount from k8s Secret `qz-tray` at `/run/secrets/` (see `k8s/qz-secret-patch.yaml`).
 
 ## Conventions

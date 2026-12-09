@@ -12,11 +12,12 @@ On-prem **ERPNext (frappe-operator) on k3s on NixOS**, mirror of the live `frapp
 - **Web only through Cloudflare: tunnel (outbound only) + Zero Trust Access.** The ERP origin also rejects any request without a valid Cloudflare Access JWT. No SSH goes through Cloudflare.
 - **From outside: Tailscale SSH.** No open port, no VPN server: tailscaled serves SSH on the Tailscale IP, and the tailnet policy decides who gets in. Tailscale does not touch the firewall, which opens nothing on `tailscale0`, so the ERP web and k3s are never reachable over the tailnet.
 - **USB closed.** Kernel `nousb`, devices never authorized, every USB/Thunderbolt/FireWire/Bluetooth driver blacklisted and un-loadable, udev deauthorizes stragglers.
-- **Secrets with agenix.** Encrypted in git, decrypted at boot with one key, never in the nix store.
+- **Everything in git, deployed by GitOps on release tags.** The server deploys the newest `release-*` tag on `master` (checked every 5 min), health-checked, rolled back on failure. Untagged commits never reach prod. No push access to the server is needed or used.
+- **Secrets with sops-nix.** One encrypted `secrets/secrets.yaml` in git, decrypted at activation with one key, never in the nix store.
 - **Self-assembling.** After install, first boot creates the secrets, operator, MariaDB, bench, site and backups on its own.
 - **Autoinstall ISO.** Boot the stick, walk away: it picks the disk, wipes it, installs offline and reboots.
-- **Weekly auto-update** (Sunday 18:00): security fixes, kernel, k3s. Rolled back on its own if ERPNext is not healthy afterwards.
-- **New ERPNext builds deploy themselves.** Every master build of the `scripts` app (its CI moves the `latest` tag) is rolled out within 5 minutes: migrate, cache clear, smoke test.
+- **Weekly OS update** (Sunday): CI commits the newest nixpkgs of the release (security fixes, kernel, k3s) and tags a release.
+- **New ERPNext builds deploy themselves.** Every master image build commits its `build-NNN` to `image.json` and tags a release; the server rolls it out: bench re-init, migrate, cache clear, asset check.
 - **Email alerts** when a service goes down, the server goes offline, or an update or deploy fails.
 
 ```
@@ -31,7 +32,8 @@ Outside  --> Tailscale (outbound from the box) --> Tailscale SSH (tailnet login 
 | Path | Purpose |
 |---|---|
 | `settings.nix` | All non-secret, site-specific values. `CHANGEME` blocks the build. |
-| `secrets/` | agenix rules, public keys, encrypted `*.age` files |
+| `image.json` | the ERPNext image the server runs (CI bumps it after every master image build) |
+| `.sops.yaml`, `secrets/` | sops recipients, public keys, the encrypted `secrets/secrets.yaml` |
 | `modules/hardening.nix` | USB, firewall, sysctl |
 | `modules/ssh.nix` | key-only accounts, sshd (loopback by default) |
 | `modules/local-ssh.nix` | SSH from the local network (port 22) |
@@ -39,8 +41,8 @@ Outside  --> Tailscale (outbound from the box) --> Tailscale SSH (tailnet login 
 | `modules/tailscale.nix` | tailnet join (auth key), Tailscale SSH for access from outside |
 | `modules/k3s.nix` | k3s, Traefik as ClusterIP |
 | `modules/erpnext/` | operator, MariaDB, bench/site CRs, R2 backups, bootstrap service |
-| `modules/maintenance/` | weekly auto-update, health watchdog, healthchecks.io alerts |
-| `scripts/init.sh` | generate the decryption key, encrypt all secrets |
+| `modules/maintenance/` | GitOps deploys (`gitops.sh`), health watchdog, healthchecks.io alerts |
+| `scripts/init.sh` | generate the decryption key, write `.sops.yaml`, encrypt all secrets |
 | `hosts/installer/` | autoinstall ISO (boots, wipes the disk, installs offline, reboots) |
 | `scripts/build-iso.sh` | build the autoinstall ISO |
 | `scripts/install.sh` | alternative: install over ssh (nixos-anywhere + disko) |
@@ -71,7 +73,7 @@ The server side must be a built-in NIC. USB ethernet adapters will not work on i
 
 ## SSH from outside: Tailscale SSH
 
-The box joins your tailnet on first boot (auth key in `secrets/tailscale-authkey.age`) as `erpnext`, with Tailscale SSH on. Logins are decided by the **tailnet policy**, not by `secrets/admin.pub`. Add an `ssh` rule in the Tailscale admin console (Access controls), e.g. with the auth key tagged `tag:erpnext`:
+The box joins your tailnet on first boot (auth key `tailscale-authkey` in `secrets/secrets.yaml`) as `erpnext`, with Tailscale SSH on. Logins are decided by the **tailnet policy**, not by `secrets/admin.pub`. Add an `ssh` rule in the Tailscale admin console (Access controls), e.g. with the auth key tagged `tag:erpnext`:
 
 ```jsonc
 "tagOwners": { "tag:erpnext": ["autogroup:admin"] },
@@ -115,9 +117,9 @@ nix develop
 scripts/init.sh --cf-creds ~/.cloudflared/<uuid>.json
 ```
 
-This creates **the decryption key** at `install-root/etc/ssh/ssh_host_ed25519_key` (gitignored). **Back it up.** It is also sshd's host key. Then fill remaining `CHANGEME`s in `settings.nix` and `git add -A`.
+This creates **the decryption key** at `install-root/etc/ssh/ssh_host_ed25519_key` (gitignored). **Back it up.** It is also sshd's host key. It writes `.sops.yaml` (recipients) and `secrets/secrets.yaml`. Then fill remaining `CHANGEME`s in `settings.nix` and `git add -A`.
 
-`secrets/admin.pub` holds your ssh public keys, one per line. Put them there before running `init.sh` (or pass a single one with `--admin-key`). Only ed25519 and rsa keys can also decrypt secrets, age does not support the other types.
+`secrets/admin.pub` holds your ssh public keys, one per line. Put them there before running `init.sh` (or pass a single one with `--admin-key`). Only the ed25519 keys can also decrypt secrets.
 
 | Secret | Note |
 |---|---|
@@ -125,10 +127,10 @@ This creates **the decryption key** at `install-root/etc/ssh/ssh_host_ed25519_ke
 | `admin-password` | ERPNext `Administrator` login |
 | `r2-*` | Cloudflare R2 backup credentials |
 | `tailscale-authkey` | Tailscale admin console > Settings > Keys: **pre-approved**, ideally **tagged** (tagged devices do not expire). One-time use is enough, it is only needed for the first join |
-| `healthchecks-ping-key` | optional, turns on the email alerts (see [Updates and alerts](#updates-and-alerts)) |
+| `healthchecks-ping-key` | empty = no email alerts (see [Deploys, updates and alerts](#deploys-updates-and-alerts)) |
 | `mysql-root-password`, `site-db-password` | generated for you |
 
-Edit later: `cd secrets && agenix -e admin-password.age`. Add a machine or admin key: edit `secrets/*.pub`, then `agenix -r`.
+Edit later (from this folder): `sops secrets/secrets.yaml`, commit, push, release (Actions > Release): the server picks it up and restarts what uses the secret. sops reads your key from `~/.ssh/id_ed25519`; for a key elsewhere set `SOPS_AGE_SSH_PRIVATE_KEY_CMD="cat /path/to/key"` (a key that lives only in an ssh agent cannot decrypt). Add or remove an admin: edit the `keys` in `.sops.yaml` (and `secrets/admin.pub`), then `sops updatekeys secrets/secrets.yaml`.
 
 ## 3. Install
 
@@ -186,42 +188,59 @@ sudo systemctl status cloudflared-tunnel tailscaled erpnext-bootstrap
 
 ## 5. Day 2
 
-- **Deploy changes:** `nixos-rebuild switch --flake .#erpnext --target-host admin@erpnext --sudo` (over the tailnet; or `admin@<server-lan-ip>` from the LAN).
+- **Deploy changes:** merge to `master`, then release it: Actions > **Release** > Run workflow (or push a `release-YYYYMMDD-HHMMSS` tag). The server deploys within ~5 minutes, see [GitOps](#gitops). Do not `nixos-rebuild --target-host` or `kubectl patch` by hand: the next release replaces it.
 - **New ERPNext image:** automatic, see [New ERPNext builds](#new-erpnext-builds).
+- **Check for a new release now / see what happened:** `sudo systemctl start erpnext-gitops`, `journalctl -u erpnext-gitops`.
 - **Logs:** `kubectl -n frappe-prod logs -l app=...`, `k9s`.
 - **Restore data from R2:** this config creates an *empty* site. Use the operator's `SiteRestore` CR or `bench restore` with the backup from the bucket.
 
-## Updates and alerts
+## Deploys, updates and alerts
 
-### Weekly auto-update
+### GitOps
 
-`erpnext-auto-update.timer`, `settings.autoUpdate.at` (default **Sunday 18:00**, server time zone):
+The server follows `settings.gitops` (`Gepsonka/scripts`, tags `release-*` on branch `master`, folder `nixos`). The repo is public, so the server needs no credentials to read it, and nothing outside can reach the server: it pulls.
 
-1. takes the flake source the running system was built from (`/etc/erpnext/flake`), so a config you deployed by hand is never reverted
-2. moves **only nixpkgs** to the newest commit of its release branch (`nixos-26.05`): security fixes, kernel, k3s, cloudflared, tailscale
-3. builds and switches, then waits up to 20 min until there is **no new health problem** (see below). Otherwise it **rolls back** to the previous system
-4. reboots only if the kernel changed (`autoUpdate.allowReboot`), so expect a few minutes of downtime some Sundays
+**What gets deployed is a release tag, never `master` itself.** A tag is `release-YYYYMMDD-HHMMSS` (UTC); the newest one wins, and it deploys everything on `master` up to its commit. Who tags:
 
-Not updated by this job: the **ERPNext image** (see the next section) and the **NixOS release** itself. When the release reaches end-of-life its branch stops moving, and the update job reports a failure saying so. Then move `flake.nix` to the next release and deploy.
+| Change | Released by |
+|---|---|
+| app code merged to `master` | `docker-build.yml`: builds the image, commits `build-NNN` to `image.json`, tags that commit |
+| weekly OS update | `nixos.yml`: commits the nixpkgs bump, tags it |
+| anything else (`nixos/` config, secrets, a pinned image) | you: Actions > **Release** > Run workflow, or `git tag -a release-$(date -u +%Y%m%d-%H%M%S) -m "why" origin/master && git push origin --tags` |
 
-Run it now: `sudo systemctl start erpnext-auto-update`, log: `journalctl -u erpnext-auto-update`.
+Tags made by CI also release any untagged commits before them. A tag whose commit is not on `master` is refused (reported as a failed deploy).
+
+`erpnext-gitops.timer` (every 5 min, from 10 min after boot):
+
+1. asks GitHub for the newest release tag. Already deployed (or already failed, see below): nothing to do. Not on `master`: refused
+2. builds this host's system from the tagged commit. If it is the running system (nothing in `nixos/` changed), it is marked deployed
+3. switches. `erpnext-bootstrap` re-applies the Kubernetes objects (operator, MariaDB, bench, site, backups, secrets)
+4. **ERPNext image unchanged:** waits up to 20 min until there is **no new health problem** (see below), otherwise **rolls back** to the previous system
+5. **ERPNext image changed:** waits for the site upgrade job, then checks that the site answers and every stylesheet and script of `/login` loads. **No rollback**: the database is already migrated for the new image
+6. reboots only if the kernel changed (`gitops.allowReboot`)
+7. reports to healthchecks (`erpnext-deploy`): ok on every run, fail with the log
+
+A failed release is not retried (the failure is reported every round); the next tag is. A failed image deploy turns ok on its own once the site is healthy on it.
 
 ### New ERPNext builds
 
-The image comes from this repo's app (`../docker`, `../.github/workflows/docker-build.yml`): every push to `master` builds `brotond/erpnext-scripts-operator` and tags it `build-NNN` and `latest`. The live cluster gets it pushed by that repo's deploy workflow; this server cannot be reached from CI (no inbound ports), so it **pulls** instead.
+`image.json` names the image. On every master push that touches the app, `../.github/workflows/docker-build.yml` builds `brotond/erpnext-scripts-operator:build-NNN`, then its `deploy` job commits `build-NNN` to `image.json` (never moving it backwards) and tags that commit as a release. The server deploys it:
 
-`erpnext-image-update.timer` (every 5 min, from 30 min after boot):
+1. `FrappeBench/prod-bench` gets the new tag: the operator re-inits the bench (asset sync) and rolls the pods
+2. once the bench runs it, `FrappeSite/prod-site` gets `frappe.io/site-version: build-NNN`: the operator re-runs the site init as an upgrade (`bench migrate`, cache clear)
 
-1. resolves `erpnext.image.channel` (`latest`) to the immutable `build-NNN` tag with the same digest
-2. if the bench runs something else, deploys it the same way the deploy workflow does: point `FrappeBench/prod-bench` at it, wait for the bench re-init, annotate `FrappeSite/prod-site` with `frappe.io/site-version` (runs `bench migrate` + cache clear), wait for the site job, smoke test (`/api/method/ping`, `/login`)
-3. reports to healthchecks (`erpnext-image`): ok, or fail with the log
+Both come from the one value in `image.json`, so a bench on a new image with an un-migrated site (stale asset hashes, every CSS file 404, the 2026-12-09 outage) cannot happen through this path.
 
-There is **no automatic rollback**: the database is already migrated. A failed deploy stays reported until the site is healthy again. It never runs at the same time as the weekly OS update.
+- **Pin or roll forward/back:** edit `image.json`, commit, push, release (Actions > Release). Rolling back runs the *old* code against an already migrated database: only for builds you know are compatible.
+- **Never** `kubectl patch` the bench or annotate the site by hand. The next deploy reverts it, and a half-done manual change is what caused the outage above.
 
-- `erpnext.image.tag` is only the image of the first install. Boots and config switches keep whatever build the bench runs now.
-- **Pin a version:** set `erpnext.image.channel = null`, then `kubectl -n frappe-prod patch frappebench prod-bench --type merge -p '{"spec":{"imageConfig":{"tag":"build-NNN"}}}'` and annotate the site as above.
-- **After cutover:** disable the `deploy-prod` job in `../.github/workflows/deploy.yml`, it targets the old server.
-- Log: `journalctl -u erpnext-image-update`, run now: `sudo systemctl start erpnext-image-update`.
+### Weekly OS update
+
+`../.github/workflows/nixos.yml`, Sunday 17:00 UTC (18:00 Budapest in winter): moves **only nixpkgs** to the newest commit of its release branch (`nixos-26.05`), builds the system, commits `flake.lock` to `master` and tags a release. The server deploys it like any release, with the health-checked rollback, and reboots if the kernel changed (a few minutes of downtime some Sundays). Run it now: Actions > NixOS server > Run workflow.
+
+Not updated by it: the **NixOS release** itself. When the release reaches end-of-life its branch stops moving and the job fails saying so. Then move `flake.nix` to the next release.
+
+The same workflow builds the system on every pull request and push that touches `nixos/`, so a config that does not build never reaches `master`.
 
 ### Health watchdog and email
 
@@ -238,21 +257,18 @@ There is **no automatic rollback**: the database is already migrated. A failed d
 
 - a check fails (`down`, with the list of problems) and when it recovers (`up`)
 - the server stops reporting at all (power, network, crash)
-- the weekly update fails or rolls back
-- a new ERPNext build fails to deploy
+- a deploy fails or rolls back (OS update and new ERPNext builds included)
 
 Setup (free account):
 
 1. Sign up at healthchecks.io with the address that should get the alerts (email notifications are on by default).
-2. In the project, create three checks named exactly:
+2. In the project, create two checks named exactly:
    - `erpnext-health`: **Simple**, period **5 minutes**, grace **20 minutes**
-   - `erpnext-update`: **Cron** `0 18 * * 0`, time zone **Europe/Budapest**, grace **3 hours**
-   - `erpnext-image`: **Simple**, period **5 minutes**, grace **1 hour** (a deploy can take ~30 min)
+   - `erpnext-deploy`: **Simple**, period **5 minutes**, grace **2 hours** (a deploy with an image change can take ~45 min)
    (If you skip this, the server creates them on first ping, but with a 1-day period: an offline server would be noticed a day late.)
-3. Project **Settings > API Access > Create ping key**, then
-   `HEALTHCHECKS_PING_KEY=<key> scripts/init.sh`, `git add -A`, rebuild/deploy.
+3. Project **Settings > API Access > Create ping key**, put it in `healthchecks-ping-key` (`sops secrets/secrets.yaml`), commit, push.
 
-Without the key the build warns and the server sends no alerts of its own.
+With the key empty the server sends no alerts of its own.
 
 **Second channel, Cloudflare:** a *Tunnel Health Alert* notification (Cloudflare dashboard > Notifications) emails when tunnel `erpnext-onprem` goes down, degraded, or healthy again. It needs nothing on the server.
 
@@ -264,6 +280,6 @@ Without the key the build warns and the server sends no alerts of its own.
 - **The autoinstall ISO is a secret.** It carries the decryption key. Copies also stay in the build machine's `/nix/store` until garbage-collected (`build-iso.sh` prints how).
 - **`sudo` has no password** (there are no passwords at all). Protection is your ssh key on the LAN, your tailnet login from outside.
 - **No disk encryption.** Unattended on-prem boot needs a key on the box anyway (TPM or remote unlock is a possible next step).
-- **Operator pins:** `frappe-operator v4.1.2`, MariaDB `10.11`, first-install image `brotond/erpnext-scripts-operator:build-88` (newer builds follow automatically). Images are pulled from Docker Hub and ghcr.io on first boot, so the box needs outbound internet.
+- **Operator pins:** `frappe-operator v4.1.2`, MariaDB `10.11`, ERPNext image from `image.json`. Images are pulled from Docker Hub and ghcr.io on first boot, so the box needs outbound internet.
 - **R2 push job** runs `pip3 install boto3` on every run (same as live).
-- **Auto-update rollback covers a running system, not a kernel that does not boot.** If a new kernel fails to boot, pick the previous generation in the boot menu (5 s at power-on, needs a screen and keyboard; the menu runs before Linux, so a USB keyboard works there).
+- **Deploy rollback covers a running system, not a kernel that does not boot.** If a new kernel fails to boot, pick the previous generation in the boot menu (5 s at power-on, needs a screen and keyboard; the menu runs before Linux, so a USB keyboard works there).

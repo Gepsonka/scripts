@@ -1,11 +1,11 @@
 {
-  description = "On-prem ERPNext on NixOS + k3s. No open ports, Cloudflare-tunnel-only access, agenix secrets.";
+  description = "On-prem ERPNext on NixOS + k3s. No open ports, Cloudflare-tunnel-only access, sops secrets, GitOps.";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-    agenix = {
-      url = "github:ryantm/agenix";
+    sops-nix = {
+      url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -19,7 +19,7 @@
     {
       self,
       nixpkgs,
-      agenix,
+      sops-nix,
       disko,
       ...
     }:
@@ -28,7 +28,7 @@
       settings = import ./settings.nix;
       pkgs = nixpkgs.legacyPackages.${system};
 
-      # The agenix decryption key, read from outside the repo (it is gitignored), so this needs --impure.
+      # The sops decryption key (= ssh host key), read from outside the repo (it is gitignored), so this needs --impure.
       hostKey =
         let
           path = builtins.getEnv "ERPNEXT_HOST_KEY";
@@ -44,11 +44,10 @@
     {
       nixosConfigurations.${settings.hostName} = nixpkgs.lib.nixosSystem {
         inherit system;
-        # self: the weekly auto-update rebuilds from this source (modules/maintenance)
-        specialArgs = { inherit settings self; };
+        specialArgs = { inherit settings; };
         modules = [
           disko.nixosModules.disko
-          agenix.nixosModules.default
+          sops-nix.nixosModules.sops
           ./hosts/erpnext
         ];
       };
@@ -65,10 +64,11 @@
 
       packages.${system}.iso = self.nixosConfigurations.installer.config.system.build.isoImage;
 
-      # `nix develop` gives you agenix, cloudflared and age for the setup steps in README.md
+      # `nix develop` gives you sops, ssh-to-age and cloudflared for the setup steps in README.md
       devShells.${system}.default = pkgs.mkShell {
         packages = [
-          agenix.packages.${system}.default
+          pkgs.sops
+          pkgs.ssh-to-age
           pkgs.cloudflared
           pkgs.age
           pkgs.openssh

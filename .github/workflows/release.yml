@@ -1,0 +1,39 @@
+name: Release
+
+# Deploys master to the production server (GitOps, see nixos/README.md): tags a master commit
+# release-YYYYMMDD-HHMMSS, and the server deploys the newest such tag within ~5 minutes.
+#
+# CI tags its own commits (docker-build.yml after an image bump, nixos.yml after the weekly OS update).
+# Use this for everything else you merge, e.g. a change under nixos/. Tagging by hand works the same:
+#   git tag -a release-$(date -u +%Y%m%d-%H%M%S) -m "why" origin/master && git push origin --tags
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit of master to release (default: master's newest commit)"
+        required: false
+        default: ""
+      reason:
+        description: "Why (goes into the tag message)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: master-bot-commit
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag a release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: ./.github/actions/release-tag
+        with:
+          ref: ${{ inputs.ref || 'HEAD' }}
+          message: ${{ inputs.reason }} (released by ${{ github.actor }})

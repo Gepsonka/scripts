@@ -1,7 +1,7 @@
 # Autoinstall ISO. Boots (UEFI), picks the disk, waits 15s for a keypress to abort, wipes the disk,
 # installs the prebuilt system closure offline and reboots into it. See autoinstall.sh.
 #
-# The image carries the agenix decryption key (= ssh host key), so treat the image and the stick like
+# The image carries the sops decryption key (= ssh host key), so treat the image and the stick like
 # the key itself. Build it with scripts/build-iso.sh.
 {
   config,

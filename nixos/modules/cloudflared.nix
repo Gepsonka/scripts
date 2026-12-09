@@ -42,13 +42,10 @@ in
       "network-online.target"
       "k3s.service"
     ];
-    # restart when the encrypted credentials are re-keyed or replaced
-    restartTriggers = [ config.age.secrets.cloudflared-credentials.file ];
-
     serviceConfig = {
       ExecStart = "${pkgs.cloudflared}/bin/cloudflared tunnel --config=${tunnelConfig} --no-autoupdate run";
-      # root-only agenix file handed to the service as a private credential
-      LoadCredential = "credentials.json:${config.age.secrets.cloudflared-credentials.path}";
+      # root-only sops-nix file handed to the service as a private credential (restarted on change, see secrets.nix)
+      LoadCredential = "credentials.json:${config.sops.secrets.cloudflared-credentials.path}";
       Restart = "always";
       RestartSec = 5;
 

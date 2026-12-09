@@ -4,7 +4,7 @@
 #   DISKO_SCRIPT  partitions, formats and mounts the disk at /mnt (expects TARGET_LINK -> the disk)
 #   TARGET_LINK   symlink the disko config points at
 #   SYSTEM        the system closure to install (already in the ISO's nix store)
-#   HOST_KEY_DIR  ssh_host_ed25519_key{,.pub}: the agenix decryption key, also the ssh host key
+#   HOST_KEY_DIR  ssh_host_ed25519_key{,.pub}: the sops decryption key, also the ssh host key
 set -euo pipefail
 
 log=/tmp/erpnext-autoinstall.log

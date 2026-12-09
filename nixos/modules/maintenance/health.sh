@@ -1,5 +1,5 @@
 # erpnext-health: one line per problem, "<check>: <details>", and exit 1. Silent with exit 0 when healthy.
-# The part before ":" is stable per problem (watchdog.sh and auto-update.sh compare on it).
+# The part before ":" is stable per problem (watchdog.sh and gitops.sh compare on it).
 # Inputs come from environment variables set in default.nix. writeShellApplication adds `set -euo pipefail`.
 
 problems=()
@@ -38,6 +38,17 @@ fi
 # ---- ERPNext answers through Traefik, the same path cloudflared uses ------------------------
 if ! out=$(curl -sS -m 15 -H "Host: $SITE_NAME" "http://$TRAEFIK_IP/api/method/ping" 2>&1) || [[ $out != *pong* ]]; then
   fail erpnext-http "ping via Traefik failed: ${out:0:200}"
+fi
+
+# every stylesheet and script the login page references must exist. A site left on a stale asset map (bench
+# on a new image without the site upgrade, the 2026-12-09 outage) serves 404s here while ping still works.
+if page=$(curl -fsS -m 15 -H "Host: $SITE_NAME" "http://$TRAEFIK_IP/login" 2>/dev/null); then
+  missing=0 first=""
+  while IFS= read -r asset; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H "Host: $SITE_NAME" "http://$TRAEFIK_IP$asset" || true)
+    [ "$code" = 200 ] || { missing=$((missing + 1)); first=${first:-$asset}; }
+  done < <(grep -oE '/assets/[^"?]+\.(css|js)' <<<"$page" | sort -u || true)
+  [ "$missing" -eq 0 ] || fail erpnext-assets "$missing assets of /login do not load, e.g. $first (site not migrated on the running image?)"
 fi
 
 # ---- remote access and disk ----------------------------------------------------------------

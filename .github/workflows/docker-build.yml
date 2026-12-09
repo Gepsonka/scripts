@@ -13,8 +13,10 @@ name: Build and Push Docker Image
 # immutable build-NNN tags.
 #
 # Triggers on:
-#   - push to master  → tags: latest, sha-XXXX, build-NNN
-#   - push to dev     → tags: dev, sha-XXXX, build-NNN
+#   - push to master  → tags: latest, sha-XXXX, build-NNN, then the deploy job commits build-NNN to
+#                       nixos/image.json and tags that commit release-*, which the server deploys
+#                       (GitOps, see nixos/README.md)
+#   - push to dev     → tags: dev, sha-XXXX, build-NNN (not deployed)
 #   - merged PRs (also fire push events on the branch)
 #   - manual workflow_dispatch with optional version overrides
 #
@@ -30,8 +32,8 @@ on:
     branches:
       - master
       - dev
-    # the NixOS server config (nixos/) is not part of the image; a push that only touches it must not
-    # build, because the server deploys every new master build
+    # the NixOS server config (nixos/) is not part of the image: a push that only touches it (the bot's
+    # image bumps included) must not build a new image
     paths-ignore:
       - "nixos/**"
   workflow_dispatch:
@@ -157,3 +159,58 @@ jobs:
           echo "${{ steps.meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/  /'
           echo "Pushed operator-variant tags:"
           echo "${{ steps.meta-operator.outputs.tags }}" | tr ',' '\n' | sed 's/^/  /'
+
+  # GitOps: the server deploys the newest release-* tag on master (nixos/modules/maintenance/gitops.sh),
+  # with the image nixos/image.json names. Committing build-NNN there and tagging the commit IS the
+  # production deploy of this build (it also releases any untagged master commits before it).
+  deploy:
+    name: Deploy build-${{ github.run_number }} (commit nixos/image.json, tag a release)
+    needs: build-and-push
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # one bot commit to master at a time (see also nixos.yml)
+    concurrency:
+      group: master-bot-commit
+      cancel-in-progress: false
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Point nixos/image.json at build-${{ github.run_number }}
+        id: bump
+        env:
+          TAG: build-${{ github.run_number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch -q origin master
+            git reset -q --hard origin/master
+            current=$(jq -r .tag nixos/image.json)
+            # builds can finish out of order: never move prod to an older build
+            if [ "${current#build-}" -ge "${TAG#build-}" ]; then
+              echo "nixos/image.json already at $current, not moving it back to $TAG"
+              exit 0
+            fi
+            jq --arg tag "$TAG" '.tag = $tag' nixos/image.json > image.json.tmp
+            mv image.json.tmp nixos/image.json
+            git commit -qam "deploy: ERPNext image $TAG" -m "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}."
+            if git push -q origin HEAD:master; then
+              echo "committed=true" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "could not push the image bump" >&2
+          exit 1
+
+      - name: Release it
+        if: steps.bump.outputs.committed == 'true'
+        uses: ./.github/actions/release-tag
+        with:
+          message: ERPNext image build-${{ github.run_number }} (from ${{ github.sha }})
