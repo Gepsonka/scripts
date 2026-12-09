@@ -1,0 +1,19 @@
+# Who can decrypt secrets/secrets.yaml. Run sops from this folder (nixos/), e.g.
+#   sops secrets/secrets.yaml                 edit
+#   sops updatekeys secrets/secrets.yaml      after changing the recipients below
+#
+# host : the server's ssh host key, converted with `ssh-to-age < secrets/host.pub`. sops-nix decrypts
+#        with /etc/ssh/ssh_host_ed25519_key at activation.
+# admins: the ed25519 keys from secrets/admin.pub (sops reads ~/.ssh/id_ed25519; for a key elsewhere set
+#        SOPS_AGE_SSH_PRIVATE_KEY_CMD="cat /path/to/key").
+keys:
+  - &host age1zyhy62rxmuv4apg4tr7yh8m2u9aqw2z2x6esvacecaj6sz9f6c6qcjr6h4
+  - &botond ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMVBZhBhh4NqJQ/CEqxEf8z3jpwSx+TVZvc+kBhHXdSc
+  - &beni ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFcKOHyvUWm+3poSPddw/oaFLbUtdai4pWHYHCm8Ntni
+creation_rules:
+  - path_regex: secrets/secrets\.yaml$
+    key_groups:
+      - age:
+          - *host
+          - *botond
+          - *beni

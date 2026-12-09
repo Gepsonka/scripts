@@ -5,8 +5,14 @@
 # Differences from live, on purpose: no cert-manager / Let's Encrypt (TLS ends at Cloudflare),
 # no LoadBalancer (Traefik is ClusterIP-only, see ../k3s.nix).
 #
-# Secrets never enter the nix store: erpnext-bootstrap.service turns the agenix-decrypted files in
-# /run/agenix into Kubernetes Secrets, then server-side-applies the manifests built below.
+# Secrets never enter the nix store: erpnext-bootstrap.service turns the sops-decrypted files in
+# /run/secrets into Kubernetes Secrets, then server-side-applies the manifests built below.
+#
+# The image (../../image.json) is declared like everything else. A new tag is rolled out in order:
+#   1. bench (FrappeBench imageConfig): the operator re-inits the bench (asset sync) and rolls the pods
+#   2. once the bench runs it, the site with frappe.io/site-version = <tag>: the operator re-runs the site
+#      init job as an upgrade (bench migrate, cache clear). Both come from the same value, so the site can
+#      never be left un-migrated on a newer bench.
 {
   config,
   lib,
@@ -16,7 +22,8 @@
 }:
 let
   s = settings.erpnext;
-  age = config.age.secrets;
+  sec = config.sops.secrets;
+  imageRef = "${s.image.repository}:${s.image.tag}";
 
   ns = {
     site = "frappe-prod";
@@ -150,7 +157,7 @@ let
     "worker-short"
   ];
 
-  frappe = mkList "frappe" [
+  bench = mkList "bench" [
     {
       apiVersion = "vyogo.tech/v1";
       kind = "FrappeBench";
@@ -188,12 +195,18 @@ let
         });
       };
     }
+  ];
+
+  # applied only after the bench runs imageRef (see bootstrap.sh)
+  site = mkList "site" [
     {
       apiVersion = "vyogo.tech/v1";
       kind = "FrappeSite";
       metadata = {
         name = "prod-site";
         namespace = ns.site;
+        # a new value re-runs the site init job as an upgrade: bench migrate + cache clear
+        annotations."frappe.io/site-version" = s.image.tag;
       };
       spec = {
         siteName = s.siteName;
@@ -278,7 +291,7 @@ let
           containers = [
             {
               name = "r2-push";
-              image = "${s.image.repository}:${s.image.tag}";
+              image = imageRef;
               imagePullPolicy = "IfNotPresent";
               command = [
                 "/bin/bash"
@@ -344,10 +357,12 @@ let
   };
 in
 {
+  # the image this system deploys; erpnext-gitops compares it to tell an image rollout from other changes
+  environment.etc."erpnext/image".text = imageRef;
+
   systemd.services.erpnext-bootstrap = {
-    description = "Seed Kubernetes Secrets from agenix and apply the ERPNext manifests";
+    description = "Seed Kubernetes Secrets from sops and apply the ERPNext manifests";
     wantedBy = [ "multi-user.target" ];
-    after = [ "k3s.service" ];
     requires = [ "k3s.service" ];
 
     environment = {
@@ -356,38 +371,37 @@ in
       NAMESPACES_MANIFEST = namespaces;
       OPERATOR_MANIFEST = operator.manifest;
       MARIADB_MANIFEST = mariadb;
-      FRAPPE_MANIFEST = frappe;
+      BENCH_MANIFEST = bench;
+      SITE_MANIFEST = site;
 
       NS_DB = ns.db;
       NS_SITE = ns.site;
       BENCH = benchName;
-      IMAGE_REPO = s.image.repository;
+      IMAGE_REF = imageRef;
       DB_HOST = "erpnext-mariadb.${ns.db}.svc.cluster.local";
       DB_NAME = s.db.name;
       DB_USER = s.db.user;
 
-      # agenix-decrypted files (tmpfs under /run/agenix)
-      F_MYSQL_ROOT_PASSWORD = age.mysql-root-password.path;
-      F_SITE_DB_PASSWORD = age.site-db-password.path;
-      F_ADMIN_PASSWORD = age.admin-password.path;
-      F_ENCRYPTION_KEY = age.encryption-key.path;
-      F_R2_ACCESS_KEY_ID = age.r2-access-key-id.path;
-      F_R2_SECRET_ACCESS_KEY = age.r2-secret-access-key.path;
+      # sops-decrypted files (tmpfs under /run/secrets)
+      F_MYSQL_ROOT_PASSWORD = sec.mysql-root-password.path;
+      F_SITE_DB_PASSWORD = sec.site-db-password.path;
+      F_ADMIN_PASSWORD = sec.admin-password.path;
+      F_ENCRYPTION_KEY = sec.encryption-key.path;
+      F_R2_ACCESS_KEY_ID = sec.r2-access-key-id.path;
+      F_R2_SECRET_ACCESS_KEY = sec.r2-secret-access-key.path;
     };
 
-    # re-run when a secret is re-keyed/changed or the manifests change
+    # re-run when the manifests change (a new image tag included); secret changes restart it through
+    # sops.secrets.<name>.restartUnits (../secrets.nix)
     restartTriggers = [
       namespaces
       mariadb
-      frappe
+      bench
+      site
       operator.manifest
-      age.mysql-root-password.file
-      age.site-db-password.file
-      age.admin-password.file
-      age.encryption-key.file
-      age.r2-access-key-id.file
-      age.r2-secret-access-key.file
     ];
+    # secrets are decrypted during activation, before any unit starts
+    after = [ "k3s.service" ];
 
     serviceConfig = {
       Type = "oneshot";
@@ -396,7 +410,8 @@ in
       # k3s can take a while on first boot (image pulls); keep retrying until it converges
       Restart = "on-failure";
       RestartSec = "30s";
-      TimeoutStartSec = "30min";
+      # first boot pulls images; a new image waits for the bench re-init (up to 15 min)
+      TimeoutStartSec = "45min";
     };
   };
 }

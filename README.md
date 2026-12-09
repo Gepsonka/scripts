@@ -5,7 +5,9 @@ scripts
 ### Server
 
 `nixos/` holds the NixOS config of the on-prem ERPNext server (k3s + frappe-operator, Cloudflare tunnel,
-Tailscale SSH, weekly OS updates, automatic deploys of new `master` image builds, email alerts).
+Tailscale SSH, sops secrets, email alerts). It is deployed by GitOps: the server builds and switches to every
+new `master` commit on its own. Merging to `master` is the production deploy: the image build commits its
+`build-NNN` tag to `nixos/image.json`, and a weekly CI job commits the NixOS security update.
 It is a separate flake: see [nixos/README.md](nixos/README.md).
 
 ### Installation

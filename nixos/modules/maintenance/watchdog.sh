@@ -6,14 +6,11 @@
 
 state="$STATE_DIRECTORY/last-problems"
 
-# the weekly update and an image deploy restart services, check health themselves, and report on their
-# own checks
-for u in erpnext-auto-update erpnext-image-update; do
-  if [ "$(systemctl show -P ActiveState "$u.service")" = activating ]; then
-    echo "$u running, health is checked by it" | erpnext-ping health ok
-    exit 0
-  fi
-done
+# a deploy restarts services, checks health itself, and reports on its own check
+if [ "$(systemctl show -P ActiveState erpnext-gitops.service)" = activating ]; then
+  echo "erpnext-gitops running, health is checked by it" | erpnext-ping health ok
+  exit 0
+fi
 
 if report=$(erpnext-health); then
   rm -f "$state"

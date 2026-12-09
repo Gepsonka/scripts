@@ -5,7 +5,7 @@
 #
 # Prerequisite: the target is booted from any NixOS/Linux installer with root ssh (or kexec-able).
 # This wipes the disk named in settings.nix (disko), generates hosts/erpnext/hardware-configuration.nix,
-# drops the key into /etc/ssh, and installs. On first boot agenix decrypts everything with that key
+# drops the key into /etc/ssh, and installs. On first boot sops-nix decrypts everything with that key
 # and the cluster builds itself (secrets -> operator -> MariaDB -> site).
 set -euo pipefail
 cd "$(dirname "$0")/.."

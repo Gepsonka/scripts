@@ -10,8 +10,8 @@
 {
   services.tailscale = {
     enable = true;
-    # joins the tailnet on first boot with the agenix-decrypted auth key
-    authKeyFile = config.age.secrets.tailscale-authkey.path;
+    # joins the tailnet on first boot with the sops-decrypted auth key
+    authKeyFile = config.sops.secrets.tailscale-authkey.path;
     # works through NAT and DERP relays, no inbound port needed
     openFirewall = false;
     # applied on the first `tailscale up` only, tailscale keeps them afterwards

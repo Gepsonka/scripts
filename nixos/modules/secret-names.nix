@@ -1,4 +1,4 @@
-# Single list of secret names. Each needs secrets/<name>.age (see secrets/secrets.nix).
+# Single list of secret names: each is a top-level key of secrets/secrets.yaml (sops).
 [
   "cloudflared-credentials"
   "mysql-root-password"
@@ -8,4 +8,5 @@
   "r2-access-key-id"
   "r2-secret-access-key"
   "tailscale-authkey"
+  "healthchecks-ping-key" # healthchecks.io project ping key (email alerts)
 ]

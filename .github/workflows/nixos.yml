@@ -1,0 +1,91 @@
+name: NixOS server
+
+# The ERPNext server (nixos/) deploys every new master commit on its own (GitOps, see nixos/README.md).
+# This workflow keeps master deployable:
+#   - pull requests and pushes touching nixos/ : build the full system, so a broken config never lands
+#   - weekly (Sunday 17:00 UTC = 18:00 Budapest in winter): move nixpkgs to the newest commit of its
+#     release branch (security fixes, kernel, k3s, cloudflared, tailscale), build, commit to master.
+#     The server deploys that commit, health-checked with rollback, and reboots if the kernel changed.
+on:
+  pull_request:
+    paths:
+      - "nixos/**"
+      - ".github/workflows/nixos.yml"
+  push:
+    branches: [master]
+    paths:
+      - "nixos/**"
+      - ".github/workflows/nixos.yml"
+  schedule:
+    - cron: "0 17 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the erpnext system
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Format
+        working-directory: nixos
+        run: nix run nixpkgs#nixfmt -- --check $(git ls-files '*.nix')
+      - name: Build
+        run: nix build --print-build-logs ./nixos#nixosConfigurations.erpnext.config.system.build.toplevel
+
+  update-nixpkgs:
+    name: Weekly nixpkgs update
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    # one bot commit to master at a time (see docker-build.yml)
+    concurrency:
+      group: master-bot-commit
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+      - uses: cachix/install-nix-action@v31
+
+      - name: Update nixpkgs
+        run: nix flake update nixpkgs --flake ./nixos
+
+      - name: Release end-of-life check
+        # a release branch that stopped moving no longer gets security fixes: move flake.nix to the
+        # next NixOS release by hand
+        run: |
+          lock=nixos/flake.lock
+          days=$(( ($(date +%s) - $(jq .nodes.nixpkgs.locked.lastModified $lock)) / 86400 ))
+          if [ "$days" -gt 30 ]; then
+            echo "::error::nixpkgs $(jq -r .nodes.nixpkgs.original.ref $lock) had no commit for $days days. The NixOS release is probably end-of-life: move nixos/flake.nix to the next release."
+            exit 1
+          fi
+
+      - name: Build
+        run: nix build --print-build-logs ./nixos#nixosConfigurations.erpnext.config.system.build.toplevel
+
+      - name: Commit to master
+        run: |
+          git diff --quiet nixos/flake.lock && { echo "nixpkgs already current"; exit 0; }
+          rev=$(jq -r .nodes.nixpkgs.locked.rev nixos/flake.lock)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp nixos/flake.lock /tmp/flake.lock
+          for attempt in 1 2 3 4 5; do
+            git fetch -q origin master
+            git reset -q --hard origin/master
+            cp /tmp/flake.lock nixos/flake.lock
+            git commit -qam "deploy: nixpkgs ${rev:0:12} (weekly OS update)"
+            git push -q origin HEAD:master && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "could not push the nixpkgs update" >&2
+          exit 1

@@ -1,4 +1,4 @@
-# Every site-specific, NON-secret value lives here. Secrets live in ./secrets (agenix).
+# Every site-specific, NON-secret value lives here. Secrets live in ./secrets/secrets.yaml (sops).
 # Anything still set to "CHANGEME" makes the build fail on purpose (see modules/checks.nix).
 {
   hostName = "erpnext";
@@ -42,20 +42,24 @@
     static = null;
   };
 
-  # Weekly OS update (modules/maintenance): newest nixpkgs of the pinned NixOS release, i.e. security fixes,
-  # kernel, k3s, cloudflared, tailscale. Rolled back automatically if ERPNext is not healthy afterwards.
-  # New ERPNext builds are deployed separately, see erpnext.image.channel below.
-  autoUpdate = {
+  # GitOps (modules/maintenance): the server builds and switches to every new commit of `branch` in `repo`,
+  # health-checked, rolled back if ERPNext is not healthy afterwards (unless the commit changed the ERPNext
+  # image: a migrated database cannot be rolled back). OS updates arrive the same way: a weekly CI job
+  # commits the nixpkgs bump (../.github/workflows/nixos.yml).
+  gitops = {
     enable = true;
-    # systemd calendar time, in timeZone above
-    at = "Sun *-*-* 18:00:00";
-    # reboot after the update, only when the kernel changed (a few minutes of ERPNext downtime)
+    repo = "Gepsonka/scripts"; # GitHub owner/name, public (no credentials on the server)
+    branch = "master";
+    dir = "nixos"; # the flake's folder inside the repo
+    # how often to look for a new commit, systemd time span
+    interval = "5min";
+    # reboot after a deploy only when the kernel changed (a few minutes of ERPNext downtime)
     allowReboot = true;
   };
 
   # Email alerts (modules/maintenance). The server reports to healthchecks.io every 5 minutes; healthchecks
   # emails you when a service is down, when the reports stop (server or network offline), and when the
-  # weekly update fails. Ping key: secrets/healthchecks-ping-key.age (scripts/init.sh).
+  # weekly update fails. Ping key: healthchecks-ping-key in secrets/secrets.yaml.
   alerting.pingUrl = "https://hc-ping.com";
 
   network = {
@@ -68,21 +72,18 @@
     # Public hostname == Frappe site name == Host header that cloudflared forwards.
     siteName = "erp.d-trend.com";
     frappeVersion = "16";
-    image = {
-      repository = "brotond/erpnext-scripts-operator";
-      # The image of the FIRST install only. Afterwards erpnext-image-update (modules/maintenance) moves
-      # the bench to whatever build-NNN `channel` points to, and boots/switches keep that.
-      tag = "build-88";
-      # Docker Hub tag that this repo's image build (../.github/workflows/docker-build.yml) moves on every master build. Checked every 5 minutes;
-      # a new build is deployed (migrate + cache clear, smoke test). null = no automatic deploys.
-      channel = "latest";
-    };
+    # The ERPNext image the server runs. CI rewrites image.json after every master image build
+    # (../.github/workflows/docker-build.yml); the server deploys it like any other commit: bench re-init,
+    # then the site's frappe.io/site-version annotation (= the tag) runs bench migrate + cache clear.
+    # Pin or roll forward by editing image.json and committing. Never patch the bench by hand: the next
+    # deploy puts it back to image.json.
+    image = builtins.fromJSON (builtins.readFile ./image.json);
     # Pre-provisioned DB and user that the operator's site-init connects with (same as live).
     db = {
       name = "erpnext_prod";
       user = "erpnext_prod";
     };
-    # Cloudflare R2 bucket that receives the nightly backups (credentials are in agenix).
+    # Cloudflare R2 bucket that receives the nightly backups (credentials are in secrets/secrets.yaml).
     r2 = {
       endpoint = "https://0ce4d146cb87a21d64ce417b6e259bde.eu.r2.cloudflarestorage.com";
       bucket = "erp-backups";

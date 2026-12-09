@@ -17,7 +17,7 @@ in
         port = 22;
       }
     ];
-    # The same key agenix uses to decrypt. Stable host identity across reinstalls.
+    # The same key sops-nix decrypts secrets/secrets.yaml with. Stable host identity across reinstalls.
     hostKeys = [
       {
         path = "/etc/ssh/ssh_host_ed25519_key";

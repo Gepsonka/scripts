@@ -1,10 +1,10 @@
 # erpnext-ping <check> <ok|start|fail>   (message on stdin)
 # Reports to healthchecks.io, which sends the emails. The check is created on first use (?create=1).
-# Does nothing without the healthchecks-ping-key secret, and never fails the caller.
+# Does nothing while the healthchecks-ping-key secret is empty, and never fails the caller.
 
 check="$1"
 kind="$2"
-if [ ! -r "$PING_KEY_FILE" ]; then
+if [ ! -r "$PING_KEY_FILE" ] || [ -z "$(tr -d '[:space:]' <"$PING_KEY_FILE")" ]; then
   echo "alerting off (no healthchecks-ping-key secret): $check $kind" >&2
   cat >/dev/null
   exit 0

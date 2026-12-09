@@ -12,8 +12,10 @@ let
     f: lib.hasInfix "CHANGEME" (builtins.readFile (../secrets + "/${f}"))
   ) pubFiles;
 
-  secretFiles = import ./secret-names.nix;
-  missing = lib.filter (n: !builtins.pathExists (../secrets + "/${n}.age")) secretFiles;
+  # top-level keys of the sops file (plain text, only the values are encrypted)
+  secretsFile = ../secrets/secrets.yaml;
+  sopsText = if builtins.pathExists secretsFile then builtins.readFile secretsFile else "";
+  missing = lib.filter (n: !lib.hasInfix "\n${n}: ENC[" "\n${sopsText}") (import ./secret-names.nix);
 in
 {
   assertions = [
@@ -27,9 +29,7 @@ in
     }
     {
       assertion = missing == [ ];
-      message = "Missing encrypted secrets: ${
-        lib.concatMapStringsSep ", " (n: "secrets/${n}.age") missing
-      }. Run scripts/init.sh, then `git add secrets` (flakes ignore untracked files).";
+      message = "secrets/secrets.yaml lacks: ${lib.concatStringsSep ", " missing}. Run scripts/init.sh (or `sops secrets/secrets.yaml`), then `git add secrets` (flakes ignore untracked files).";
     }
   ];
 }
