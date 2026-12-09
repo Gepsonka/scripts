@@ -42,16 +42,18 @@
     static = null;
   };
 
-  # GitOps (modules/maintenance): the server builds and switches to every new commit of `branch` in `repo`,
-  # health-checked, rolled back if ERPNext is not healthy afterwards (unless the commit changed the ERPNext
-  # image: a migrated database cannot be rolled back). OS updates arrive the same way: a weekly CI job
-  # commits the nixpkgs bump (../.github/workflows/nixos.yml).
+  # GitOps (modules/maintenance): the server deploys the newest release tag (`tagPattern`, version order)
+  # whose commit is on `branch` of `repo`: build, switch, health-check, roll back if ERPNext is not healthy
+  # afterwards (unless the release changed the ERPNext image: a migrated database cannot be rolled back).
+  # Untagged master commits are never deployed. CI tags its own commits (image bump, weekly nixpkgs update);
+  # release anything else with Actions > Release (../.github/workflows/release.yml).
   gitops = {
     enable = true;
     repo = "Gepsonka/scripts"; # GitHub owner/name, public (no credentials on the server)
-    branch = "master";
+    branch = "master"; # a tag is deployed only if its commit is on this branch
+    tagPattern = "release-*"; # release-YYYYMMDD-HHMMSS (UTC), see release.yml
     dir = "nixos"; # the flake's folder inside the repo
-    # how often to look for a new commit, systemd time span
+    # how often to look for a new tag, systemd time span
     interval = "5min";
     # reboot after a deploy only when the kernel changed (a few minutes of ERPNext downtime)
     allowReboot = true;
@@ -72,11 +74,11 @@
     # Public hostname == Frappe site name == Host header that cloudflared forwards.
     siteName = "erp.d-trend.com";
     frappeVersion = "16";
-    # The ERPNext image the server runs. CI rewrites image.json after every master image build
-    # (../.github/workflows/docker-build.yml); the server deploys it like any other commit: bench re-init,
+    # The ERPNext image the server runs. CI rewrites image.json after every master image build and tags a
+    # release (../.github/workflows/docker-build.yml); the server deploys that release: bench re-init,
     # then the site's frappe.io/site-version annotation (= the tag) runs bench migrate + cache clear.
-    # Pin or roll forward by editing image.json and committing. Never patch the bench by hand: the next
-    # deploy puts it back to image.json.
+    # Pin or roll forward by editing image.json, committing and releasing (Actions > Release). Never patch
+    # the bench by hand: the next deploy puts it back to image.json.
     image = builtins.fromJSON (builtins.readFile ./image.json);
     # Pre-provisioned DB and user that the operator's site-init connects with (same as live).
     db = {

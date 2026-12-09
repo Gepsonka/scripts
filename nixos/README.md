@@ -12,12 +12,12 @@ On-prem **ERPNext (frappe-operator) on k3s on NixOS**, mirror of the live `frapp
 - **Web only through Cloudflare: tunnel (outbound only) + Zero Trust Access.** The ERP origin also rejects any request without a valid Cloudflare Access JWT. No SSH goes through Cloudflare.
 - **From outside: Tailscale SSH.** No open port, no VPN server: tailscaled serves SSH on the Tailscale IP, and the tailnet policy decides who gets in. Tailscale does not touch the firewall, which opens nothing on `tailscale0`, so the ERP web and k3s are never reachable over the tailnet.
 - **USB closed.** Kernel `nousb`, devices never authorized, every USB/Thunderbolt/FireWire/Bluetooth driver blacklisted and un-loadable, udev deauthorizes stragglers.
-- **Everything in git, deployed by GitOps.** The server builds and switches to every new `master` commit (every 5 min), health-checked, rolled back on failure. No push access to the server is needed or used.
+- **Everything in git, deployed by GitOps on release tags.** The server deploys the newest `release-*` tag on `master` (checked every 5 min), health-checked, rolled back on failure. Untagged commits never reach prod. No push access to the server is needed or used.
 - **Secrets with sops-nix.** One encrypted `secrets/secrets.yaml` in git, decrypted at activation with one key, never in the nix store.
 - **Self-assembling.** After install, first boot creates the secrets, operator, MariaDB, bench, site and backups on its own.
 - **Autoinstall ISO.** Boot the stick, walk away: it picks the disk, wipes it, installs offline and reboots.
-- **Weekly OS update** (Sunday): CI commits the newest nixpkgs of the release (security fixes, kernel, k3s), the server deploys it like any commit.
-- **New ERPNext builds deploy themselves.** Every master image build commits its `build-NNN` to `image.json`; the server rolls it out: bench re-init, migrate, cache clear, asset check.
+- **Weekly OS update** (Sunday): CI commits the newest nixpkgs of the release (security fixes, kernel, k3s) and tags a release.
+- **New ERPNext builds deploy themselves.** Every master image build commits its `build-NNN` to `image.json` and tags a release; the server rolls it out: bench re-init, migrate, cache clear, asset check.
 - **Email alerts** when a service goes down, the server goes offline, or an update or deploy fails.
 
 ```
@@ -130,7 +130,7 @@ This creates **the decryption key** at `install-root/etc/ssh/ssh_host_ed25519_ke
 | `healthchecks-ping-key` | empty = no email alerts (see [Deploys, updates and alerts](#deploys-updates-and-alerts)) |
 | `mysql-root-password`, `site-db-password` | generated for you |
 
-Edit later (from this folder): `sops secrets/secrets.yaml`, commit, push: the server picks it up like any commit and restarts what uses the secret. sops reads your key from `~/.ssh/id_ed25519`; for a key elsewhere set `SOPS_AGE_SSH_PRIVATE_KEY_CMD="cat /path/to/key"` (a key that lives only in an ssh agent cannot decrypt). Add or remove an admin: edit the `keys` in `.sops.yaml` (and `secrets/admin.pub`), then `sops updatekeys secrets/secrets.yaml`.
+Edit later (from this folder): `sops secrets/secrets.yaml`, commit, push, release (Actions > Release): the server picks it up and restarts what uses the secret. sops reads your key from `~/.ssh/id_ed25519`; for a key elsewhere set `SOPS_AGE_SSH_PRIVATE_KEY_CMD="cat /path/to/key"` (a key that lives only in an ssh agent cannot decrypt). Add or remove an admin: edit the `keys` in `.sops.yaml` (and `secrets/admin.pub`), then `sops updatekeys secrets/secrets.yaml`.
 
 ## 3. Install
 
@@ -188,9 +188,9 @@ sudo systemctl status cloudflared-tunnel tailscaled erpnext-bootstrap
 
 ## 5. Day 2
 
-- **Deploy changes:** merge to `master`. The server deploys within ~5 minutes, see [GitOps](#gitops). Do not `nixos-rebuild --target-host` or `kubectl patch` by hand: the next commit replaces it.
+- **Deploy changes:** merge to `master`, then release it: Actions > **Release** > Run workflow (or push a `release-YYYYMMDD-HHMMSS` tag). The server deploys within ~5 minutes, see [GitOps](#gitops). Do not `nixos-rebuild --target-host` or `kubectl patch` by hand: the next release replaces it.
 - **New ERPNext image:** automatic, see [New ERPNext builds](#new-erpnext-builds).
-- **Deploy now / see what happened:** `sudo systemctl start erpnext-gitops`, `journalctl -u erpnext-gitops`.
+- **Check for a new release now / see what happened:** `sudo systemctl start erpnext-gitops`, `journalctl -u erpnext-gitops`.
 - **Logs:** `kubectl -n frappe-prod logs -l app=...`, `k9s`.
 - **Restore data from R2:** this config creates an *empty* site. Use the operator's `SiteRestore` CR or `bench restore` with the backup from the bucket.
 
@@ -198,35 +198,45 @@ sudo systemctl status cloudflared-tunnel tailscaled erpnext-bootstrap
 
 ### GitOps
 
-The server follows `settings.gitops` (`Gepsonka/scripts`, branch `master`, folder `nixos`). The repo is public, so the server needs no credentials to read it, and nothing outside can reach the server: it pulls.
+The server follows `settings.gitops` (`Gepsonka/scripts`, tags `release-*` on branch `master`, folder `nixos`). The repo is public, so the server needs no credentials to read it, and nothing outside can reach the server: it pulls.
+
+**What gets deployed is a release tag, never `master` itself.** A tag is `release-YYYYMMDD-HHMMSS` (UTC); the newest one wins, and it deploys everything on `master` up to its commit. Who tags:
+
+| Change | Released by |
+|---|---|
+| app code merged to `master` | `docker-build.yml`: builds the image, commits `build-NNN` to `image.json`, tags that commit |
+| weekly OS update | `nixos.yml`: commits the nixpkgs bump, tags it |
+| anything else (`nixos/` config, secrets, a pinned image) | you: Actions > **Release** > Run workflow, or `git tag -a release-$(date -u +%Y%m%d-%H%M%S) -m "why" origin/master && git push origin --tags` |
+
+Tags made by CI also release any untagged commits before them. A tag whose commit is not on `master` is refused (reported as a failed deploy).
 
 `erpnext-gitops.timer` (every 5 min, from 10 min after boot):
 
-1. asks GitHub for the newest `master` commit. Already deployed (or already failed, see below): nothing to do
-2. builds this host's system from that commit. If it is the running system (a commit outside `nixos/`), it is marked deployed
+1. asks GitHub for the newest release tag. Already deployed (or already failed, see below): nothing to do. Not on `master`: refused
+2. builds this host's system from the tagged commit. If it is the running system (nothing in `nixos/` changed), it is marked deployed
 3. switches. `erpnext-bootstrap` re-applies the Kubernetes objects (operator, MariaDB, bench, site, backups, secrets)
 4. **ERPNext image unchanged:** waits up to 20 min until there is **no new health problem** (see below), otherwise **rolls back** to the previous system
 5. **ERPNext image changed:** waits for the site upgrade job, then checks that the site answers and every stylesheet and script of `/login` loads. **No rollback**: the database is already migrated for the new image
 6. reboots only if the kernel changed (`gitops.allowReboot`)
 7. reports to healthchecks (`erpnext-deploy`): ok on every run, fail with the log
 
-A failed commit is not retried (the failure is reported every round); the next commit is. A failed image deploy turns ok on its own once the site is healthy on it.
+A failed release is not retried (the failure is reported every round); the next tag is. A failed image deploy turns ok on its own once the site is healthy on it.
 
 ### New ERPNext builds
 
-`image.json` names the image. On every master push that touches the app, `../.github/workflows/docker-build.yml` builds `brotond/erpnext-scripts-operator:build-NNN`, then its `deploy` job commits `build-NNN` to `image.json` (never moving it backwards). The server deploys that commit:
+`image.json` names the image. On every master push that touches the app, `../.github/workflows/docker-build.yml` builds `brotond/erpnext-scripts-operator:build-NNN`, then its `deploy` job commits `build-NNN` to `image.json` (never moving it backwards) and tags that commit as a release. The server deploys it:
 
 1. `FrappeBench/prod-bench` gets the new tag: the operator re-inits the bench (asset sync) and rolls the pods
 2. once the bench runs it, `FrappeSite/prod-site` gets `frappe.io/site-version: build-NNN`: the operator re-runs the site init as an upgrade (`bench migrate`, cache clear)
 
 Both come from the one value in `image.json`, so a bench on a new image with an un-migrated site (stale asset hashes, every CSS file 404, the 2026-12-09 outage) cannot happen through this path.
 
-- **Pin or roll forward/back:** edit `image.json`, commit, push. Rolling back runs the *old* code against an already migrated database: only for builds you know are compatible.
+- **Pin or roll forward/back:** edit `image.json`, commit, push, release (Actions > Release). Rolling back runs the *old* code against an already migrated database: only for builds you know are compatible.
 - **Never** `kubectl patch` the bench or annotate the site by hand. The next deploy reverts it, and a half-done manual change is what caused the outage above.
 
 ### Weekly OS update
 
-`../.github/workflows/nixos.yml`, Sunday 17:00 UTC (18:00 Budapest in winter): moves **only nixpkgs** to the newest commit of its release branch (`nixos-26.05`), builds the system, commits `flake.lock` to `master`. The server deploys it like any commit, with the health-checked rollback, and reboots if the kernel changed (a few minutes of downtime some Sundays). Run it now: Actions > NixOS server > Run workflow.
+`../.github/workflows/nixos.yml`, Sunday 17:00 UTC (18:00 Budapest in winter): moves **only nixpkgs** to the newest commit of its release branch (`nixos-26.05`), builds the system, commits `flake.lock` to `master` and tags a release. The server deploys it like any release, with the health-checked rollback, and reboots if the kernel changed (a few minutes of downtime some Sundays). Run it now: Actions > NixOS server > Run workflow.
 
 Not updated by it: the **NixOS release** itself. When the release reaches end-of-life its branch stops moving and the job fails saying so. Then move `flake.nix` to the next release.
 

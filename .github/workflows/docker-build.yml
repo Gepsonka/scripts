@@ -14,7 +14,8 @@ name: Build and Push Docker Image
 #
 # Triggers on:
 #   - push to master  → tags: latest, sha-XXXX, build-NNN, then the deploy job commits build-NNN to
-#                       nixos/image.json, which the server deploys (GitOps, see nixos/README.md)
+#                       nixos/image.json and tags that commit release-*, which the server deploys
+#                       (GitOps, see nixos/README.md)
 #   - push to dev     → tags: dev, sha-XXXX, build-NNN (not deployed)
 #   - merged PRs (also fire push events on the branch)
 #   - manual workflow_dispatch with optional version overrides
@@ -159,10 +160,11 @@ jobs:
           echo "Pushed operator-variant tags:"
           echo "${{ steps.meta-operator.outputs.tags }}" | tr ',' '\n' | sed 's/^/  /'
 
-  # GitOps: the server deploys whatever nixos/image.json names (nixos/modules/maintenance/gitops.sh).
-  # Committing the new tag there IS the production deploy of this build.
+  # GitOps: the server deploys the newest release-* tag on master (nixos/modules/maintenance/gitops.sh),
+  # with the image nixos/image.json names. Committing build-NNN there and tagging the commit IS the
+  # production deploy of this build (it also releases any untagged master commits before it).
   deploy:
-    name: Deploy build-${{ github.run_number }} (commit nixos/image.json)
+    name: Deploy build-${{ github.run_number }} (commit nixos/image.json, tag a release)
     needs: build-and-push
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
@@ -177,8 +179,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: master
+          fetch-depth: 0
 
       - name: Point nixos/image.json at build-${{ github.run_number }}
+        id: bump
         env:
           TAG: build-${{ github.run_number }}
         run: |
@@ -197,10 +201,16 @@ jobs:
             mv image.json.tmp nixos/image.json
             git commit -qam "deploy: ERPNext image $TAG" -m "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}."
             if git push -q origin HEAD:master; then
-              echo "committed $TAG; the server deploys it within ~5 minutes"
+              echo "committed=true" >>"$GITHUB_OUTPUT"
               exit 0
             fi
             sleep $((attempt * 5))
           done
           echo "could not push the image bump" >&2
           exit 1
+
+      - name: Release it
+        if: steps.bump.outputs.committed == 'true'
+        uses: ./.github/actions/release-tag
+        with:
+          message: ERPNext image build-${{ github.run_number }} (from ${{ github.sha }})

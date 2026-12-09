@@ -1,0 +1,38 @@
+name: Release tag
+description: >
+  Tag a commit of master as release-YYYYMMDD-HHMMSS (UTC). The server (nixos/, erpnext-gitops) deploys the
+  newest such tag whose commit is on master; untagged commits are never deployed.
+  Needs a full-history checkout (fetch-depth 0) and contents: write.
+inputs:
+  ref:
+    description: The commit to release (default HEAD)
+    default: HEAD
+  message:
+    description: Tag message (shown in the server's deploy log)
+    required: true
+outputs:
+  tag:
+    description: The tag that was pushed
+    value: ${{ steps.tag.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    - id: tag
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        MESSAGE: ${{ inputs.message }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        sha=$(git rev-parse --verify "$REF^{commit}")
+        git fetch -q origin master
+        if ! git merge-base --is-ancestor "$sha" origin/master; then
+          echo "::error::$sha is not on master, the server would refuse it"
+          exit 1
+        fi
+        tag="release-$(date -u +%Y%m%d-%H%M%S)"
+        git tag -a "$tag" -m "$MESSAGE" "$sha"
+        git push -q origin "refs/tags/$tag"
+        echo "tag=$tag" >>"$GITHUB_OUTPUT"
+        echo "Released \`$tag\` = \`$sha\`. The server deploys it within ~5 minutes." >>"$GITHUB_STEP_SUMMARY"

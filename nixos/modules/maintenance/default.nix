@@ -1,5 +1,5 @@
 # Keeping the box in line with git and telling you when it is not well (settings.gitops, settings.alerting):
-#   erpnext-gitops    deploys every new commit of the repo, health-checked rollback   (gitops.sh)
+#   erpnext-gitops    deploys the newest release tag, health-checked rollback         (gitops.sh)
 #   erpnext-watchdog  health check every 5 minutes                                    (watchdog.sh, health.sh)
 # Both report to healthchecks.io, which sends the emails: a service is down, the server stopped reporting
 # (offline), a deploy failed. The Cloudflare tunnel status alert is separate (Cloudflare Notifications).
@@ -73,9 +73,12 @@ let
       ping
       config.nix.package
       pkgs.coreutils
+      pkgs.curl
+      pkgs.gawk
       pkgs.gitMinimal
       pkgs.gnugrep
       pkgs.gnused
+      pkgs.jq
       pkgs.kubectl
       pkgs.systemd
       pkgs.util-linux
@@ -84,6 +87,7 @@ let
       KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
       REPO = g.repo;
       BRANCH = g.branch;
+      TAG_PATTERN = g.tagPattern;
       DIR = g.dir;
       HOST_NAME = settings.hostName;
       NS = "frappe-prod";
@@ -95,7 +99,7 @@ let
   };
 in
 {
-  # `erpnext-health` by hand shows what the watchdog sees, `erpnext-gitops` deploys master now
+  # `erpnext-health` by hand shows what the watchdog sees, `erpnext-gitops` deploys the newest release now
   environment.systemPackages = [
     health
     gitops
@@ -123,7 +127,7 @@ in
   };
 
   systemd.services.erpnext-gitops = lib.mkIf g.enable {
-    description = "Deploy the newest commit of github.com/${g.repo} (${g.branch})";
+    description = "Deploy the newest ${g.tagPattern} release tag of github.com/${g.repo} (${g.branch})";
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
     # it switches the system itself: a restart in the middle would kill it
