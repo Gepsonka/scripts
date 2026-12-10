@@ -13,7 +13,7 @@ the ERPNext standard doctypes plus a set of fixtures (Custom Field /
 Property Setter / Client Script). The Python logic that used to live
 on the deleted subclasses now runs as doc_events in:
 
-  - scripts/utils/bom_autoname.py       (BOM.before_naming)
+  - scripts/utils/bom_autoname.py       (BOM.autoname)
   - scripts/utils/wo_overrides.py       (Work Order.validate)
 
 (Sales Order is intentionally stock ERPNext again: its former

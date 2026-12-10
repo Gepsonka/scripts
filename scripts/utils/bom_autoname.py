@@ -6,8 +6,11 @@ BOM logic ported from `scripts.doctype.bom.bom` after we deleted that
 duplicate doctype folder.
 
 The naming rule below used to live on a `BOM(Document)` subclass; now it
-runs as a `before_naming` doc_event so it applies to the standard
-ERPNext BOM DocType without us owning a custom copy of it.
+runs as an `autoname` doc_event so it applies to the standard ERPNext BOM
+DocType without us owning a custom copy of it. Frappe runs `autoname` doc_events
+right after the controller's own `BOM.autoname`, so setting `doc.name` here
+replaces ERPNext's `BOM-{item}-{001}` name. (It used to be a `before_naming`
+event, whose name Frappe discards, so the custom name never applied.)
 """
 import frappe
 
@@ -35,10 +38,10 @@ def bom_autoname(doc, method=None):
 	Custom naming for BOMs:
 	- If item is in a group that is descendant of 'Products':
 	  BOM-{item_code}-{finishing_name}-{bom_id}
-	- Otherwise: leave name empty so Frappe falls back to the
-	  DocType-level autoname.
+	- Otherwise (or when no finishing is set): keep the name ERPNext's
+	  BOM.autoname just gave it.
 	"""
-	if not getattr(doc, "item", None):
+	if not getattr(doc, "item", None) or not getattr(doc, "kidolgozasok", None):
 		return
 
 	if not is_item_in_products_group(doc.item):
