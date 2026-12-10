@@ -100,16 +100,24 @@ RUN --mount=type=secret,id=apps_json,target=/opt/frappe/apps.json,uid=1000,gid=1
   echo '{"socketio_port": 9000}' > sites/common_site_config.json && \
   find apps -mindepth 1 -path "*/.git" | xargs rm -fr
 
+# podman (dev/up.sh) leaves the cache-mount targets of the step above root-owned in the layer, which
+# breaks the uv/yarn calls below (they write to ~/.cache). Docker BuildKit does not; this is a no-op there.
+USER root
+RUN mkdir -p /home/frappe/.cache /home/frappe/.npm && chown 1000:0 /home/frappe/.cache /home/frappe/.npm
+USER frappe
+
 # Install the scripts app from the build context. apps.json only lists
 # erpnext as a dependency; the scripts app is shipped via the Docker
 # build context (this repo), not cloned from GitHub. This avoids the
 # "scripts clones itself" nesting pattern.
-COPY --chown=frappe:frappe pyproject.toml /home/frappe/frappe-bench/apps/scripts/pyproject.toml
-COPY --chown=frappe:frappe README.md /home/frappe/frappe-bench/apps/scripts/README.md
-COPY --chown=frappe:frappe license.txt /home/frappe/frappe-bench/apps/scripts/license.txt
-COPY --chown=frappe:frappe scripts /home/frappe/frappe-bench/apps/scripts/scripts
+# Owner 1000:0 = the frappe user and its primary group (root). The base images have no "frappe"
+# group: Docker BuildKit resolves "frappe:frappe" to 1000:0 anyway, podman refuses it.
+COPY --chown=1000:0 pyproject.toml /home/frappe/frappe-bench/apps/scripts/pyproject.toml
+COPY --chown=1000:0 README.md /home/frappe/frappe-bench/apps/scripts/README.md
+COPY --chown=1000:0 license.txt /home/frappe/frappe-bench/apps/scripts/license.txt
+COPY --chown=1000:0 scripts /home/frappe/frappe-bench/apps/scripts/scripts
 # Translation compiler (see header in file for rationale)
-COPY --chown=frappe:frappe docker/compile-translations.py /home/frappe/compile-translations.py
+COPY --chown=1000:0 docker/compile-translations.py /home/frappe/compile-translations.py
 RUN cd /home/frappe/frappe-bench && \
   set -x && \
   # Register the scripts app in apps.txt so `bench` and `frappe` know
@@ -259,7 +267,7 @@ RUN printf '[client]\nskip-ssl\n' > /etc/mysql/mariadb.conf.d/99-frappe-client-n
 USER frappe
 
 # Copy the fully prepared bench (apps, env, built assets) from stage 1
-COPY --from=bench-init --chown=frappe:frappe /home/frappe/frappe-bench /home/frappe/frappe-bench
+COPY --from=bench-init --chown=1000:0 /home/frappe/frappe-bench /home/frappe/frappe-bench
 
 WORKDIR /home/frappe/frappe-bench
 
