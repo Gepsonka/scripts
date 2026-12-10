@@ -80,12 +80,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mariadb-client libmysqlclient-dev
 
+      # The runner's mariadb client requires TLS by default and the mariadb
+      # service container has none: every CLI call (including the ones
+      # `bench new-site` makes) fails with "SSL is required" without this.
       - name: Configure MariaDB
         run: |
+          printf '[client]\nskip-ssl\n' > ~/.my.cnf
           mariadb --host 127.0.0.1 --port 3306 -u root -proot \
-            -e "SET GLOBAL character_set_server = 'utf8mb4'" || true
+            -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot \
-            -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'" || true
+            -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
+
+      # Test against the Frappe/ERPNext the production image is built from.
+      - name: Read pinned Frappe/ERPNext versions
+        id: versions
+        run: |
+          frappe=$(sed -n 's/^ARG FRAPPE_BRANCH=//p' docker/Dockerfile | head -n1)
+          erpnext=$(jq -r '.[] | select(.url | test("/erpnext(\\.git)?$")) | .branch' docker/apps.json.template)
+          test -n "$frappe" && test -n "$erpnext"
+          echo "Frappe $frappe, ERPNext $erpnext"
+          echo "frappe=$frappe" >> "$GITHUB_OUTPUT"
+          echo "erpnext=$erpnext" >> "$GITHUB_OUTPUT"
 
       - name: Init bench
         run: |
@@ -93,20 +108,26 @@ jobs:
           bench init \
             --skip-redis-config-generation \
             --skip-assets \
+            --frappe-branch "${{ steps.versions.outputs.frappe }}" \
             --python "$(python3 -c 'import sys; print(sys.executable)')" \
             ~/frappe-bench
-          ls ~/frappe-bench/env/bin/activate
 
-      - name: Check bench setup
-        continue-on-error: true
+      - name: Install apps and create test site
         working-directory: /home/runner/frappe-bench
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
-          echo "Checking bench..."
-          ls env/bin/activate || true
-          . env/bin/activate 2>/dev/null || true
-          bench get-app scripts $GITHUB_WORKSPACE
+          bench set-config -g db_host 127.0.0.1
+          bench set-config -g redis_cache redis://127.0.0.1:13000
+          bench set-config -g redis_queue redis://127.0.0.1:11000
+          bench set-config -g redis_socketio redis://127.0.0.1:13000
+          bench get-app --skip-assets --branch "${{ steps.versions.outputs.erpnext }}" erpnext
+          bench get-app --skip-assets scripts "$GITHUB_WORKSPACE"
           bench setup requirements --dev
           bench new-site --db-root-password root --admin-password admin test_site
-          bench --site test_site install-app scripts
-          echo "Setup completed"
+          bench --site test_site install-app erpnext scripts
+          bench --site test_site set-config allow_tests true
+
+      - name: Run tests
+        working-directory: /home/runner/frappe-bench
+        timeout-minutes: 30
+        run: bench --site test_site run-tests --app scripts

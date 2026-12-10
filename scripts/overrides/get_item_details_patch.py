@@ -6,6 +6,12 @@ on its first request (the import-time bootstrap in hooks.py alone is not
 reliable: in production get_hooks() comes from the shared redis cache, so
 most workers never import scripts.hooks). The wrapper falls back to the
 template item's price when the variant has none.
+
+The wrapper forwards every argument after ``pctx`` and ``item_code`` to
+ERPNext untouched (``*args, **kwargs``), so it keeps working when upstream
+adds parameters. A hard-coded copy of the old signature broke Sales Invoice
+item selection once ERPNext v16.61 started calling
+``get_item_price(pctx, item_code, limit=None)``.
 """
 
 import frappe
@@ -23,17 +29,23 @@ def _install_original():
 	_original = _orig
 
 
-def get_item_price(pctx, item_code, ignore_party=False, force_batch_no=False):
-	"""Wrapper that adds variant->template price fallback."""
+def get_item_price(pctx, item_code, *args, **kwargs):
+	"""Wrapper that adds variant->template price fallback.
+
+	Same contract as ERPNext's ``get_item_price``: returns the list of
+	matching Item Price rows. When the item has none and is a variant, the
+	template's prices are returned instead, queried with the same arguments
+	(``ignore_party``, ``force_batch_no``, ``limit``, ...).
+	"""
 	_install_original()
-	result = _original(pctx, item_code, ignore_party=ignore_party, force_batch_no=force_batch_no)
+	result = _original(pctx, item_code, *args, **kwargs)
 
 	if result:
 		return result
 
 	template_code = frappe.db.get_value("Item", item_code, "variant_of")
 	if template_code:
-		result = _original(pctx, template_code, ignore_party=ignore_party, force_batch_no=force_batch_no)
+		result = _original(pctx, template_code, *args, **kwargs)
 
 	return result
 
