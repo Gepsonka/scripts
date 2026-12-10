@@ -18,12 +18,15 @@ name: Build and Push Docker Image
 #                       (GitOps, see nixos/README.md)
 #   - push to dev     → tags: dev, sha-XXXX, build-NNN (not deployed)
 #   - merged PRs (also fire push events on the branch)
-#   - manual workflow_dispatch with optional version overrides
+#   - manual workflow_dispatch (rebuilds the pinned versions)
 #
-# Frappe and ERPNext pinned to v16.61.0 (security update 2026-11-30; before
-# that Frappe v16.34.0 / ERPNext v16.35.0 = build-88). Both are exact release tags, so rebuilding the
-# same commit gives the same Frappe/ERPNext; upgrading them is a deliberate
-# commit here (keep docker/Dockerfile and docker/apps.json.template in sync).
+# Frappe and ERPNext versions: .github/scripts/pinned-versions.sh reads them from docker/Dockerfile
+# (ARG FRAPPE_BRANCH) and docker/apps.json.template (erpnext), the same pins CI runs the tests
+# against. Both are exact release tags, so rebuilding the same commit gives the same Frappe/ERPNext.
+# Upgrade by changing those two files in a PR; there are deliberately no version overrides here, so
+# an image can never be built (and, on master, deployed) from versions CI has not tested.
+# History: v16.61.0 since the 2026-11-30 security update; before that Frappe v16.34.0 / ERPNext
+# v16.35.0 = build-88.
 # NOTE: keep Frappe >= the version that ships SMS Settings.allowed_roles
 # (present in v16.34.0); older pins (e.g. v16.25.0) crash bench migrate on
 # erpnext/patches/v16_0/add_transaction_roles_to_sms_settings.py.
@@ -37,19 +40,8 @@ on:
     paths-ignore:
       - "nixos/**"
   workflow_dispatch:
-    inputs:
-      erpnext_branch:
-        description: "ERPNext branch/tag to include"
-        required: false
-        default: "v16.61.0"
-      frappe_branch:
-        description: "Frappe branch/tag (Docker image tag)"
-        required: false
-        default: "v16.61.0"
 
 env:
-  ERPNEXT_BRANCH: ${{ github.event.inputs.erpnext_branch || 'v16.61.0' }}
-  FRAPPE_BRANCH: ${{ github.event.inputs.frappe_branch || 'v16.61.0' }}
   IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/erpnext-scripts
   OPERATOR_IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/erpnext-scripts-operator
 
@@ -66,6 +58,11 @@ jobs:
     steps:
       - name: Checkout scripts app
         uses: actions/checkout@v4
+
+      - name: Read pinned Frappe/ERPNext versions
+        id: versions
+        shell: bash
+        run: .github/scripts/pinned-versions.sh | tee -a "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -84,27 +81,19 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
-            type=raw,value=${{ env.ERPNEXT_BRANCH }}
+            type=raw,value=${{ steps.versions.outputs.erpnext }}
             type=sha,prefix=sha-,format=short
             type=raw,value=build-${{ github.run_number }}
 
       - name: Render apps.json
-        # Compose apps.json from the per-app branches (supports manual overrides
-        # via workflow_dispatch and defaults to the current scripts branch).
+        # The pinned apps list, as is (pinned-versions.sh has checked its erpnext entry).
         #
-        # NOTE: do NOT list "frappe" here. `bench init --frappe-path=...` already
+        # NOTE: do NOT list "frappe" in it. `bench init --frappe-path=...` already
         # installs frappe, and a duplicate entry triggers
         # "A directory for the application 'frappe' already exists" and aborts
         # the build interactively (which fails in a non-TTY container).
         run: |
-          cat > apps.json <<EOF
-          [
-            {
-              "url": "https://github.com/frappe/erpnext",
-              "branch": "$ERPNEXT_BRANCH"
-            }
-          ]
-          EOF
+          cp docker/apps.json.template apps.json
           echo "apps.json contents:"
           cat apps.json
 
@@ -122,7 +111,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             FRAPPE_PATH=https://github.com/frappe/frappe
-            FRAPPE_BRANCH=${{ env.FRAPPE_BRANCH }}
+            FRAPPE_BRANCH=${{ steps.versions.outputs.frappe }}
             CACHE_BUST=${{ github.sha }}
           secret-files: |
             apps_json=./apps.json
@@ -180,6 +169,9 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
+          # master is protected (PRs + green CI); this deploy key is the ruleset's only bypass, so
+          # bot commits can still go straight to master. GITHUB_TOKEN cannot be given a bypass.
+          ssh-key: ${{ secrets.MASTER_PUSH_SSH_KEY }}
 
       - name: Point nixos/image.json at build-${{ github.run_number }}
         id: bump
@@ -199,7 +191,9 @@ jobs:
             fi
             jq --arg tag "$TAG" '.tag = $tag' nixos/image.json > image.json.tmp
             mv image.json.tmp nixos/image.json
-            git commit -qam "deploy: ERPNext image $TAG" -m "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}."
+            # [skip ci]: deploy-key pushes start workflows (GITHUB_TOKEN ones did not); this commit
+            # only moves nixos/image.json to an image built and tested from master already
+            git commit -qam "deploy: ERPNext image $TAG [skip ci]" -m "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}."
             if git push -q origin HEAD:master; then
               echo "committed=true" >>"$GITHUB_OUTPUT"
               exit 0

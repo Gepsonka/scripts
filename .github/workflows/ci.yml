@@ -95,16 +95,12 @@ jobs:
           mariadb --host 127.0.0.1 --port 3306 -u root -proot \
             -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
-      # Test against the Frappe/ERPNext the production image is built from.
+      # Test against the Frappe/ERPNext the production image is built from (docker-build.yml reads
+      # the same script).
       - name: Read pinned Frappe/ERPNext versions
         id: versions
-        run: |
-          frappe=$(sed -n 's/^ARG FRAPPE_BRANCH=//p' docker/Dockerfile | head -n1)
-          erpnext=$(jq -r '.[] | select(.url | test("/erpnext(\\.git)?$")) | .branch' docker/apps.json.template)
-          test -n "$frappe" && test -n "$erpnext"
-          echo "Frappe $frappe, ERPNext $erpnext"
-          echo "frappe=$frappe" >> "$GITHUB_OUTPUT"
-          echo "erpnext=$erpnext" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: .github/scripts/pinned-versions.sh | tee -a "$GITHUB_OUTPUT"
 
       - name: Init bench
         run: |
