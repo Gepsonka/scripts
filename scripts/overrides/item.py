@@ -1,8 +1,13 @@
+import re
+
 import frappe
 from erpnext.stock.doctype.item.item import Item as ERPNextItem
 from frappe import _
 
 from scripts.utils.item_naming import get_next_item_code
+
+# Characters a CODE-39 barcode can encode (ERPNext validates CODE-39 rows on every save).
+CODE39_CHARS = re.compile(r"[A-Z0-9 \-$%./+]+")
 
 
 class CustomItem(ERPNextItem):
@@ -36,10 +41,12 @@ class CustomItem(ERPNextItem):
 
 		Every "Scan Barcode" field searches ``tabItem Barcode``, so once the
 		final item code exists (autoname has already run), a matching row
-		makes the item scannable immediately. The row uses barcode type
-		``CODE-39`` and the item's default UOM (``stock_uom``). Idempotent:
-		items that already have a barcode row equal to their code are left
-		untouched.
+		makes the item scannable immediately. The row uses the item's default
+		UOM (``stock_uom``) and barcode type ``CODE-39``, or no type when the
+		code has characters CODE-39 cannot encode (lower case, ``_``, ...):
+		ERPNext validates typed rows on every save, so a CODE-39 row for such
+		a code would block every later save of the item. Idempotent: items
+		that already have a barcode row equal to their code are left untouched.
 		"""
 		if not self.item_code:
 			return
@@ -49,7 +56,7 @@ class CustomItem(ERPNextItem):
 			"barcodes",
 			{
 				"barcode": self.item_code,
-				"barcode_type": "CODE-39",
+				"barcode_type": "CODE-39" if CODE39_CHARS.fullmatch(self.item_code) else "",
 				"uom": self.stock_uom,
 			},
 		)

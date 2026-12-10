@@ -1,11 +1,10 @@
 """Purchase Receipt doc_events, against the installed ERPNext.
 
-- on_submit ``fabric_length_propagation_pr.propagate_fabric_length``: must not break submit.
+- on_submit ``fabric_length_propagation_pr.propagate_fabric_length``: copies the receipt row's
+  width to the batches the receipt created, and must not break submit.
 - on_cancel ``pr_cancel_reset_barcode.reset_printed_qty_on_cancel``: zeroes
   ``Bin.custom_barcodes_printed_qty`` for the receipt's item/warehouse pairs, and only those.
 """
-
-import unittest
 
 import frappe
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
@@ -43,12 +42,22 @@ class TestPurchaseReceiptHooks(ERPNextTestSuite):
 		self.assertEqual(printed_qty(received.name), 0)
 		self.assertEqual(printed_qty(other.name), 5)
 
-	@unittest.expectedFailure
-	def test_batch_has_the_width_field_fabric_propagation_writes(self):
-		"""KNOWN GAP, remove expectedFailure once fixed.
+	def test_submit_copies_the_width_to_the_received_batch(self):
+		# Batch.custom_width_cm ships as a fixture. Without it every copy failed into the Error Log.
+		item = make_item(
+			"SCRIPTS-TEST-PR-FABRIC",
+			has_batch_no=1,
+			create_new_batch=1,
+			batch_number_series="SCRIPTS-TEST-FABRIC-.#####",
+		)
+		pr = make_purchase_receipt(item_code=item.name, qty=5, rate=100, do_not_save=True)
+		pr.items[0].custom_width_cm = 150
+		pr.insert()
+		pr.submit()
 
-		propagate_fabric_length copies Purchase Receipt Item.custom_width_cm to
-		Batch.custom_width_cm, but the app ships no such Batch field (production has none either),
-		so every copy fails and is only written to the Error Log.
-		"""
-		self.assertTrue(frappe.get_meta("Batch").has_field("custom_width_cm"))
+		batches = frappe.get_all(
+			"Batch",
+			filters={"reference_doctype": "Purchase Receipt", "reference_name": pr.name},
+			fields=["item", "custom_width_cm"],
+		)
+		self.assertEqual([(b.item, b.custom_width_cm) for b in batches], [(item.name, 150)])

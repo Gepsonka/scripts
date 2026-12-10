@@ -1,13 +1,11 @@
 """Item and Item Price customizations, against the installed ERPNext.
 
 - ``CustomItem`` (override_doctype_class): 6-digit item codes, typed codes kept, the item code
-  registered as a CODE-39 barcode, duplicate codes refused.
+  registered as a barcode (CODE-39 when it can encode it), duplicate codes refused.
 - ``CustomItemPrice`` (override_doctype_class): template items may have prices.
 - ``get_item_details_patch`` (before_request): a variant without a price gets its template's,
   through the same call a Sales Invoice makes when an item is picked.
 """
-
-import unittest
 
 import frappe
 
@@ -77,19 +75,18 @@ class TestCustomItem(ERPNextTestSuite):
 		item.save()
 		self.assertEqual([b.barcode for b in item.barcodes], [item.name])
 
-	@unittest.expectedFailure
-	def test_typed_code_outside_code39_can_be_saved_again(self):
-		"""KNOWN BUG, remove expectedFailure once fixed.
+	def test_typed_code_outside_code39_gets_an_untyped_barcode_and_can_be_saved_again(self):
+		# CODE-39 cannot encode lower case or "_". A CODE-39 row for such a code passes the first
+		# save (the row is added after ERPNext's validation) and fails every later one.
+		item = make_item("Scripts-test_lower")
+		self.assertEqual(
+			[(b.barcode, b.barcode_type) for b in item.barcodes], [("Scripts-test_lower", "")]
+		)
 
-		A typed code with lowercase letters or ``_`` is stored as a CODE-39 barcode, which CODE-39
-		cannot encode. The first save passes (the row is added after ERPNext's validation), every
-		later save fails with "Barcode ... is not a valid CODE-39 code". Production has no such
-		item yet (all codes are numeric or upper case).
-		"""
-		item = make_item("Scripts-test-lower")
 		item.reload()
 		item.description = "saved again"
 		item.save()
+		self.assertEqual([b.barcode for b in item.barcodes], ["Scripts-test_lower"])
 
 
 class TestCustomItemPrice(ERPNextTestSuite):

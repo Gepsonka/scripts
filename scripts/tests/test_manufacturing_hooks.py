@@ -3,11 +3,9 @@
 - Work Order validate ``wo_overrides.work_order_validate``: required items from the BOM.
 - Work Order before_validate / before_save (``main_scripts``): must not break a plain save.
 - Work Order on_submit ``work_order_block_when_including_template``: no template items.
-- BOM before_naming ``bom_autoname.bom_autoname``: ``BOM-{item}-{finishing}-{hash}`` for items
-  under "Products", ERPNext's own naming for everything else.
+- BOM autoname ``bom_autoname.bom_autoname``: ``BOM-{item}-{finishing}-{hash}`` for items under
+  "Products" with a finishing set, ERPNext's own naming for everything else.
 """
-
-import unittest
 
 import frappe
 from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
@@ -76,28 +74,27 @@ class TestBomNaming(ERPNextTestSuite):
 		fg, _rm, bom = make_test_bom("SCRIPTS-TEST-BOM-FG", "SCRIPTS-TEST-BOM-RM")
 		self.assertEqual(bom.name, f"BOM-{fg.name}-001")
 
-	@unittest.expectedFailure
-	def test_bom_of_a_products_item_is_named_after_its_finishing(self):
-		"""KNOWN BUG, remove expectedFailure once fixed.
-
-		bom_autoname runs as a before_naming doc_event, but Frappe's set_new_name resets
-		doc.name to None right after before_naming, so BOM.autoname always wins and the
-		custom name never applies. Production has no BOM for a Products item yet.
-		"""
+	def make_products_bom(self, finishing=None):
 		if not frappe.db.exists("Item Group", "Products"):
 			frappe.get_doc(
 				{"doctype": "Item Group", "item_group_name": "Products", "parent_item_group": "All Item Groups"}
 			).insert()
-		finishing = frappe.get_doc(
-			{"doctype": "Kidolgozas", "kidolgozas_name": "SCRIPTS-TEST-KID", "company": COMPANY}
-		).insert()
 		fg = make_item("SCRIPTS-TEST-PROD-FG", item_group="Products")
 		rm = make_item("SCRIPTS-TEST-PROD-RM")
 
 		bom = make_bom(
 			item=fg.name, raw_materials=[rm.name], rate=10, currency=company_currency(), do_not_save=True
 		)
-		bom.kidolgozasok = finishing.name
-		bom.insert()
+		bom.kidolgozasok = finishing
+		return fg, bom.insert()
 
+	def test_bom_of_a_products_item_is_named_after_its_finishing(self):
+		finishing = frappe.get_doc(
+			{"doctype": "Kidolgozas", "kidolgozas_name": "SCRIPTS-TEST-KID", "company": COMPANY}
+		).insert()
+		fg, bom = self.make_products_bom(finishing.name)
 		self.assertRegex(bom.name, rf"^BOM-{fg.name}-{finishing.name}-\w{{4}}$")
+
+	def test_bom_of_a_products_item_without_finishing_keeps_erpnext_naming(self):
+		fg, bom = self.make_products_bom()
+		self.assertEqual(bom.name, f"BOM-{fg.name}-001")

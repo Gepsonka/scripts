@@ -159,6 +159,7 @@ fixtures = [
 				"dt",
 				"in",
 				[
+					"Batch",
 					"Item",
 					"Item Price",
 					"Purchase Receipt",
@@ -209,8 +210,10 @@ doc_events = {
 	"BOM": {
 		# Custom naming (BOM-{item}-{finishing}-{hash} for Products group
 		# items) used to live on a BOM subclass in scripts.doctype.bom.
-		# It is now a before_naming doc_event.
-		"before_naming": "scripts.utils.bom_autoname.bom_autoname",
+		# It is now an autoname doc_event: it runs right after BOM.autoname
+		# and overrides its name. (A before_naming event cannot set the
+		# name: Frappe resets doc.name right after before_naming.)
+		"autoname": "scripts.utils.bom_autoname.bom_autoname",
 	},
 }
 
