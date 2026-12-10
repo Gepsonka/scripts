@@ -20,9 +20,10 @@
 #
 # Versions are pinned to exact release tags so a rebuild never pulls in an
 # unreviewed Frappe/ERPNext upgrade (and its migrations). FRAPPE_BRANCH is
-# both the frappe git tag and the frappe/build + frappe/base image tag; the
-# ERPNext tag lives in apps.json (CI: ERPNEXT_BRANCH in docker-build.yml).
-# Bump both together, in one reviewed commit.
+# both the frappe git tag and the frappe/build + frappe/base image tag (keep
+# every ARG FRAPPE_BRANCH default below equal); the ERPNext tag lives in
+# apps.json.template. The image build and CI both read these two files through
+# .github/scripts/pinned-versions.sh. Bump both together, in one reviewed PR.
 #
 
 ARG FRAPPE_BRANCH=v16.61.0

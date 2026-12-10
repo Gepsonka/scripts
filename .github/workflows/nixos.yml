@@ -55,6 +55,8 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
+          # the protected master's only bypass (see docker-build.yml)
+          ssh-key: ${{ secrets.MASTER_PUSH_SSH_KEY }}
       - uses: cachix/install-nix-action@v31
 
       - name: Update nixpkgs
@@ -87,7 +89,8 @@ jobs:
             git fetch -q origin master
             git reset -q --hard origin/master
             cp /tmp/flake.lock nixos/flake.lock
-            git commit -qam "deploy: nixpkgs ${rev:0:12} (weekly OS update)"
+            # [skip ci]: the system was just built above; don't rebuild it for the push
+            git commit -qam "deploy: nixpkgs ${rev:0:12} (weekly OS update) [skip ci]"
             if git push -q origin HEAD:master; then
               echo "committed=true" >>"$GITHUB_OUTPUT"
               exit 0
