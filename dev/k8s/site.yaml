@@ -8,9 +8,9 @@ kind: FrappeSite
 metadata:
   name: dev-site
   namespace: frappe-dev
-  annotations: {frappe.io/site-version: ${IMAGE_TAG}}
+  annotations: {frappe.io/site-version: "${IMAGE_TAG}"}
 spec:
-  siteName: ${SITE_NAME}
+  siteName: "${SITE_NAME}"
   benchRef: {name: dev-bench}
   apps: [erpnext, scripts]
   adminPasswordSecretRef: {name: dev-site-admin-password}

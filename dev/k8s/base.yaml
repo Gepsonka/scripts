@@ -40,7 +40,7 @@ metadata: {name: dev-bench, namespace: frappe-dev}
 spec:
   frappeVersion: "16"
   apps: [{name: erpnext, source: image}, {name: scripts, source: image}]
-  imageConfig: {repository: localhost/erpnext-scripts-operator, tag: ${IMAGE_TAG}, pullPolicy: IfNotPresent}
+  imageConfig: {repository: localhost/erpnext-scripts-operator, tag: "${IMAGE_TAG}", pullPolicy: IfNotPresent}
   security: {podSecurityContext: {fsGroup: 1000, runAsGroup: 1000, runAsUser: 1000}}
   storageClassName: local-path
   storageSize: 5Gi
