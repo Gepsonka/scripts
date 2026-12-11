@@ -23,8 +23,10 @@ the same tailnet as prod (for Tailscale SSH to `admin@erpnext`, prod's SSH polic
 ## Access
 
 The site is reachable only from the tailnet: `up.sh` publishes it with `tailscale serve` at
-`https://<this machine's tailnet name>` (it prints the URL). There is deliberately no ingress, since a
-dev box may have a public IP and Traefik would serve the site on it.
+`http://<this machine's tailnet name>:8080` (it prints the URL). Plain HTTP is fine there, since the
+tailnet encrypts the traffic. Ports 80/443 don't work: k3s's Traefik load balancer takes them on every
+address of the box. There is deliberately no ingress, since a dev box may have a public IP and Traefik
+would serve the site on it.
 
 Log in with your prod user and password, or as Administrator with the dev password:
 

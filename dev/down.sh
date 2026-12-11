@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 # shellcheck source=dev/env.sh
 . dev/env.sh
 
-sudo tailscale serve --https=443 off 2>/dev/null || true
+sudo tailscale serve --http="$SERVE_PORT" off 2>/dev/null || true
 kubectl -n "$NS_SITE" delete frappesite "$SITE_CR" --ignore-not-found --timeout=300s
 kubectl delete -f dev/k8s/namespaces.yaml --ignore-not-found --timeout=600s
 echo "==> dev copy removed"
