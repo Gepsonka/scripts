@@ -1,0 +1,8 @@
+# Applied first by ../up.sh, so the secrets can be created before the workloads.
+apiVersion: v1
+kind: Namespace
+metadata: {name: erpnext-dev-db}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: frappe-dev}

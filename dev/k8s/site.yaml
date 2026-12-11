@@ -1,0 +1,20 @@
+# The dev site. Applied by ../up.sh after the bench runs ${IMAGE_TAG}; a new site-version re-runs the
+# site init as an upgrade (bench migrate + cache clear), the same way prod rolls out a new image.
+# NO ingress: a dev box may have a public IP and Traefik would serve the site on it. The only way in is
+# `tailscale serve` (up.sh), so siteName is this machine's tailnet hostname (nginx picks the site from
+# the Host header).
+apiVersion: vyogo.tech/v1
+kind: FrappeSite
+metadata:
+  name: dev-site
+  namespace: frappe-dev
+  annotations: {frappe.io/site-version: "${IMAGE_TAG}"}
+spec:
+  siteName: "${SITE_NAME}"
+  benchRef: {name: dev-bench}
+  apps: [erpnext, scripts]
+  adminPasswordSecretRef: {name: dev-site-admin-password}
+  encryptionKeySecretRef: {name: dev-site-encryption-key, key: encryption_key}
+  dbConfig: {mode: shared, provider: external, connectionSecretRef: {name: dev-site-db}}
+  ingress: {enabled: false}
+  tls: {enabled: false}
