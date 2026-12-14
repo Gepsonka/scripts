@@ -52,7 +52,7 @@ sql() {
 echo "==> muting the dev site"
 bench set-config -p mute_emails 1
 bench set-config -p pause_scheduler 1
-bench set-config host_name "https://$SITE_NAME"
+bench set-config host_name "$SITE_URL"
 
 echo "==> loading the database"
 sql -e "DROP DATABASE IF EXISTS \`$DB_NAME\`; CREATE DATABASE \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
@@ -73,4 +73,4 @@ bench migrate
 bench set-admin-password "$(secret_value "$NS_SITE" dev-site-admin-password password)" >/dev/null
 bench clear-cache
 
-echo "==> dev now holds prod's data from $(basename "$work"/*-database.sql.gz | cut -d- -f1): https://$SITE_NAME"
+echo "==> dev now holds prod's data from $(basename "$work"/*-database.sql.gz | cut -d- -f1): $SITE_URL"

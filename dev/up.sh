@@ -12,8 +12,9 @@ cd "$(dirname "$0")/.."
 . dev/env.sh
 
 # ---- image -------------------------------------------------------------------------------
-tag="dev-$(git rev-parse --short HEAD)"
-# uncommitted changes (outside dev/) get their own tag, so the operator sees a new image
+# named after the last commit that changed the image (anything outside dev/), so commits that only
+# touch these scripts don't rebuild; uncommitted changes get their own tag, so the operator sees a new image
+tag="dev-$(git log -1 --format=%h -- . ':!dev')"
 git diff --quiet HEAD -- . ':!dev' || tag="$tag-dirty-$(date +%s)"
 
 if [ "${1:-}" != "--rebuild" ] && sudo k3s ctr -n k8s.io images ls -q | grep -qxF "$IMAGE_REPO:$tag"; then
@@ -81,8 +82,8 @@ kubectl -n "$NS_SITE" wait "frappesite/$SITE_CR" --timeout=600s --for=jsonpath='
 
 # ---- access: tailnet only ----------------------------------------------------------------
 nginx=$(kubectl -n "$NS_SITE" get svc "$BENCH-nginx" -o jsonpath='{.spec.clusterIP}:{.spec.ports[0].port}')
-sudo tailscale serve --bg --https=443 "http://$nginx" >/dev/null
+sudo tailscale serve --bg --http="$SERVE_PORT" "http://$nginx" >/dev/null
 
-echo "==> up: https://$SITE_NAME (image $tag)"
+echo "==> up: $SITE_URL (image $tag)"
 echo "    Administrator password: dev/env.sh then: secret_value $NS_SITE dev-site-admin-password password"
 echo "    A fresh site has no data; dev/restore-prod.sh loads a copy of prod's."

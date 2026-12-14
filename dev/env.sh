@@ -15,6 +15,11 @@ IMAGE_REPO=localhost/erpnext-scripts-operator
 # header, and `tailscale serve` is the only way in (see k8s/site.yaml).
 : "${SITE_NAME:=$(tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")')}"
 export SITE_NAME
+# Plain HTTP on the tailnet (WireGuard already encrypts it). Not 443/80: k3s's Traefik load balancer
+# takes those on every address of the box, the tailnet one included, and shadows tailscale serve.
+# (HTTPS through tailscale serve also needs a Let's Encrypt certificate, which can take long to issue.)
+: "${SERVE_PORT:=8080}"
+SITE_URL="http://$SITE_NAME:$SERVE_PORT"
 
 # Prod, read by restore-prod.sh over Tailscale SSH (only to take a backup)
 : "${PROD_SSH:=admin@erpnext}"
